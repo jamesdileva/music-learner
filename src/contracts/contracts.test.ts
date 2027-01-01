@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import Ajv2020 from "ajv/dist/2020";
 import lessonSchema from "./lesson-schema.json";
-import type { FingerHint, Hand, LessonFile, NoteEvent } from "./types";
+import { Command, type ImportSongResult, type LoadLessonResult } from "./ipc";
+import type { FingerHint, Hand, LessonFile, NoteEvent, ParsedNote } from "./types";
 
 const ajv = new Ajv2020();
 const validate = ajv.compile(lessonSchema);
@@ -116,5 +117,66 @@ describe("NoteEvent contract", () => {
   it("restricts hand to L or R", () => {
     const hands: Hand[] = ["L", "R"];
     expect(hands).toEqual(["L", "R"]);
+  });
+});
+
+describe("ParsedNote contract", () => {
+  const parsed: ParsedNote = {
+    id: "n-0001",
+    pitch: 64,
+    startMs: 500,
+    durationMs: 500,
+    velocity: 96,
+    hand: "R",
+    bar: 2,
+    beat: 2,
+  };
+
+  it("extends NoteEvent with a 1-based beat and no finger yet", () => {
+    expect(parsed.beat).toBe(2);
+    expect(parsed.finger).toBeUndefined();
+  });
+
+  it("matches a FingerHint by bar/beat/pitch", () => {
+    const hint: FingerHint = { bar: 2, beat: 2, pitch: 64, finger: 2 };
+    const key = (n: { bar: number; beat: number; pitch: number }) =>
+      `${n.bar}:${n.beat}:${n.pitch}`;
+    expect(key(parsed)).toBe(key(hint));
+  });
+});
+
+describe("song import and lesson load payloads", () => {
+  it("exposes import_song and load_lesson commands", () => {
+    expect(Command.importSong).toBe("import_song");
+    expect(Command.loadLesson).toBe("load_lesson");
+  });
+
+  it("ImportSongResult carries app-data paths, the lesson and parsed notes", () => {
+    const result: ImportSongResult = {
+      songId: referenceLesson.songId,
+      midiPath: "C:/appdata/songs/ode-to-joy/ode-to-joy.mid",
+      lessonPath: "C:/appdata/songs/ode-to-joy/lesson.json",
+      lesson: referenceLesson,
+      notes: [
+        {
+          id: "n-0001",
+          pitch: 64,
+          startMs: 500,
+          durationMs: 500,
+          velocity: 96,
+          hand: "R",
+          bar: 1,
+          beat: 1,
+        },
+      ],
+    };
+    expect(result.lesson.songId).toBe(result.songId);
+    expect(result.notes).toHaveLength(1);
+  });
+
+  it("LoadLessonResult pairs a lesson with its parsed notes", () => {
+    const result: LoadLessonResult = { lesson: referenceLesson, notes: [] };
+    expect(result.lesson.version).toBe("1.0");
+    expect(result.notes).toEqual([]);
   });
 });

@@ -28,6 +28,14 @@ export interface NoteEvent {
   finger?: 1 | 2 | 3 | 4 | 5;
 }
 
+/** A note as produced by the MIDI parser, before fingering hints are merged
+ *  (blueprint §3.2). Carries the 1-based beat within the bar so `FingerHint`
+ *  records can be matched; `finger` is only set after hint merging. */
+export interface ParsedNote extends NoteEvent {
+  /** 1-based beat position within the bar. */
+  beat: number;
+}
+
 /** Practice hand mode (DB: segment_progress.hand_mode). */
 export type HandMode = "RIGHT" | "LEFT" | "BOTH";
 
