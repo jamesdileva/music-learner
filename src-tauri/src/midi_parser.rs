@@ -18,17 +18,28 @@
 //!   truncated file yields a short final bar rather than a phantom pickup.
 //! - Bar lengths are fractional only when the denominator exponent is 3 or
 //!   more; boundaries are then snapped to whole ticks (monotonically).
+//! - Auto-slicing (§3.3): `slice_song` divides the song into fixed-width bar
+//!   segments (4 or 8 bars); a pickup bar stays inside the first segment and
+//!   IDs are positional (`seg_01`, ...).
+//! - Difficulty metrics (§3.4) count note groups per second for the busier
+//!   hand, where a group is notes whose onsets fall within 30 ms of the
+//!   group's first onset; the suggested level clamps `0.6 * nps * poly *
+//!   leap * hands` to 1..10.
 
 use std::collections::HashMap;
 use std::fmt;
 
 use midly::{MetaMessage, MidiMessage, Timing, TrackEventKind};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const DEFAULT_TEMPO_US: u32 = 500_000;
 const DEFAULT_TIME_SIGNATURE: (u8, u8) = (4, 2);
 const DRUM_CHANNEL: u8 = 9;
 const MIDDLE_C: u8 = 60;
+const CHORD_WINDOW_MS: u32 = 30;
+const LESSON_VERSION: &str = "1.0";
+const DEFAULT_INSTRUMENT: &str = "piano";
+const FALLBACK_SONG_ID: &str = "song";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Hand {
@@ -49,7 +60,7 @@ pub struct ParsedNote {
     pub beat: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HandMapping {
     pub right_track: u16,
@@ -74,6 +85,53 @@ pub struct ParsedSong {
     pub total_bars: u32,
     pub bars: Vec<BarLine>,
     pub notes: Vec<ParsedNote>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentMetrics {
+    pub nps: f64,
+    pub max_polyphony: u32,
+    pub max_jump_semitones: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LessonSegment {
+    pub id: String,
+    pub name: String,
+    pub start_bar: u32,
+    pub end_bar: u32,
+    pub suggested_level: u8,
+    pub metrics: SegmentMetrics,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FingerHint {
+    pub bar: u32,
+    pub beat: u32,
+    pub pitch: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finger: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LessonFile {
+    pub version: String,
+    pub song_id: String,
+    pub instrument: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composer: Option<String>,
+    pub midi_file: String,
+    pub bpm: u32,
+    pub time_signature: [u8; 2],
+    pub hand_mapping: HandMapping,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Vec<FingerHint>>,
+    pub segments: Vec<LessonSegment>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -509,6 +567,152 @@ pub fn parse_song(bytes: &[u8]) -> Result<ParsedSong, ParseError> {
     })
 }
 
+fn slugify(input: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = true;
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        FALLBACK_SONG_ID.to_string()
+    } else {
+        out
+    }
+}
+
+fn chord_groups<'a>(notes: &[&'a ParsedNote]) -> Vec<Vec<&'a ParsedNote>> {
+    let mut sorted: Vec<&ParsedNote> = notes.to_vec();
+    sorted.sort_by_key(|n| (n.start_ms, n.pitch));
+    let mut groups: Vec<Vec<&ParsedNote>> = Vec::new();
+    let mut anchor = 0u32;
+    for note in sorted {
+        if groups.is_empty() || note.start_ms - anchor > CHORD_WINDOW_MS {
+            groups.push(Vec::new());
+            anchor = note.start_ms;
+        }
+        groups.last_mut().expect("group pushed above").push(note);
+    }
+    groups
+}
+
+fn max_jump_semitones(notes: &[&ParsedNote]) -> u32 {
+    let mut sorted: Vec<&ParsedNote> = notes.to_vec();
+    sorted.sort_by_key(|n| (n.start_ms, n.pitch));
+    sorted
+        .windows(2)
+        .map(|pair| (pair[0].pitch as i32 - pair[1].pitch as i32).unsigned_abs())
+        .max()
+        .unwrap_or(0)
+}
+
+fn segment_metrics(hands: &[Vec<&ParsedNote>], duration_ms: u32) -> SegmentMetrics {
+    let groups: Vec<Vec<Vec<&ParsedNote>>> =
+        hands.iter().map(|hand| chord_groups(hand)).collect();
+    let busiest = groups.iter().map(Vec::len).max().unwrap_or(0);
+    let nps = ((busiest as f64) / (f64::from(duration_ms) / 1_000.0) * 10.0).round() / 10.0;
+    let max_group = groups
+        .iter()
+        .flat_map(|hand_groups| hand_groups.iter().map(Vec::len))
+        .max()
+        .unwrap_or(1) as u32;
+    let max_jump = hands
+        .iter()
+        .map(|hand| max_jump_semitones(hand))
+        .max()
+        .unwrap_or(0);
+    SegmentMetrics {
+        nps,
+        max_polyphony: max_group,
+        max_jump_semitones: max_jump,
+    }
+}
+
+fn suggested_level(metrics: &SegmentMetrics, hands: &[Vec<&ParsedNote>]) -> u8 {
+    let poly = match metrics.max_polyphony {
+        1 => 1.0,
+        2 => 1.4,
+        _ => 1.8,
+    };
+    let leap = if metrics.max_jump_semitones > 12 { 1.25 } else { 1.0 };
+    let both_hands = hands.iter().filter(|hand| !hand.is_empty()).count() >= 2;
+    let hands_factor = if both_hands { 1.3 } else { 1.0 };
+    let raw = 0.6 * metrics.nps * poly * leap * hands_factor;
+    (raw.round() as i64).clamp(1, 10) as u8
+}
+
+pub fn slice_song(song: &ParsedSong, bars_per_segment: usize) -> Vec<LessonSegment> {
+    let width = bars_per_segment.max(1);
+    song.bars
+        .chunks(width)
+        .enumerate()
+        .map(|(index, chunk)| {
+            let first = &chunk[0];
+            let last = &chunk[chunk.len() - 1];
+            let duration_ms = last.end_ms.saturating_sub(first.start_ms).max(1);
+            let hands: Vec<Vec<&ParsedNote>> = vec![
+                song.notes
+                    .iter()
+                    .filter(|n| {
+                        n.hand == Hand::L && (first.number..=last.number).contains(&n.bar)
+                    })
+                    .collect(),
+                song.notes
+                    .iter()
+                    .filter(|n| {
+                        n.hand == Hand::R && (first.number..=last.number).contains(&n.bar)
+                    })
+                    .collect(),
+            ];
+            let metrics = segment_metrics(&hands, duration_ms);
+            LessonSegment {
+                id: format!("seg_{:02}", index + 1),
+                name: format!("Segment {}", index + 1),
+                start_bar: first.number,
+                end_bar: last.number,
+                suggested_level: suggested_level(&metrics, &hands),
+                metrics,
+            }
+        })
+        .collect()
+}
+
+pub fn build_lesson(
+    song: &ParsedSong,
+    title: &str,
+    composer: Option<&str>,
+    bars_per_segment: usize,
+) -> LessonFile {
+    let song_id = slugify(title);
+    let midi_file = format!("{song_id}.mid");
+    let title = if title.trim().is_empty() {
+        song_id.clone()
+    } else {
+        title.to_string()
+    };
+    LessonFile {
+        version: LESSON_VERSION.to_string(),
+        song_id,
+        instrument: DEFAULT_INSTRUMENT.to_string(),
+        title,
+        composer: composer.map(str::to_string),
+        midi_file,
+        bpm: song.bpm,
+        time_signature: song.time_signature,
+        hand_mapping: song.hand_mapping,
+        notes: None,
+        segments: slice_song(song, bars_per_segment),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -847,5 +1051,216 @@ mod tests {
         track.extend_from_slice(&eot());
         let song = parse_song(&smf_bytes(&[track])).unwrap();
         assert_eq!(song.notes.len(), 8);
+    }
+
+    fn test_note(pitch: u8, start_ms: u32, duration_ms: u32, hand: Hand, bar: u32) -> ParsedNote {
+        ParsedNote {
+            id: format!("n-{pitch}-{start_ms}-{bar}"),
+            pitch,
+            start_ms,
+            duration_ms,
+            velocity: 96,
+            hand,
+            bar,
+            beat: 1,
+        }
+    }
+
+    fn test_song(bar_count: u32, bar_len_ms: u32, notes: Vec<ParsedNote>) -> ParsedSong {
+        ParsedSong {
+            ppq: 480,
+            bpm: 120,
+            time_signature: [4, 4],
+            hand_mapping: HandMapping { right_track: 0, left_track: 1 },
+            total_bars: bar_count,
+            bars: (1..=bar_count)
+                .map(|number| BarLine {
+                    number,
+                    start_ms: (number - 1) * bar_len_ms,
+                    end_ms: number * bar_len_ms,
+                })
+                .collect(),
+            notes,
+        }
+    }
+
+    #[test]
+    fn slice_song_chunks_bars_into_positional_segments() {
+        let song = test_song(9, 1000, vec![]);
+        let segments = slice_song(&song, 4);
+        let spans: Vec<(u32, u32)> = segments
+            .iter()
+            .map(|s| (s.start_bar, s.end_bar))
+            .collect();
+        assert_eq!(spans, vec![(1, 4), (5, 8), (9, 9)]);
+        let ids: Vec<&str> = segments.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["seg_01", "seg_02", "seg_03"]);
+        assert_eq!(segments[0].name, "Segment 1");
+        assert_eq!(segments[2].name, "Segment 3");
+    }
+
+    #[test]
+    fn slice_song_supports_eight_bar_segments() {
+        let song = test_song(5, 1000, vec![]);
+        let segments = slice_song(&song, 8);
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].start_bar, segments[0].end_bar), (1, 5));
+    }
+
+    #[test]
+    fn slice_song_clamps_zero_width_to_one_bar() {
+        let song = test_song(2, 1000, vec![]);
+        let segments = slice_song(&song, 0);
+        assert_eq!(segments.len(), 2);
+        assert_eq!((segments[0].start_bar, segments[0].end_bar), (1, 1));
+        assert_eq!((segments[1].start_bar, segments[1].end_bar), (2, 2));
+    }
+
+    #[test]
+    fn slice_song_keeps_pickup_bar_in_first_segment() {
+        let mut song = test_song(4, 1000, vec![]);
+        song.bars[0] = BarLine { number: 1, start_ms: 0, end_ms: 300 };
+        song.bars[1] = BarLine { number: 2, start_ms: 300, end_ms: 1900 };
+        song.bars[2] = BarLine { number: 3, start_ms: 1900, end_ms: 3500 };
+        song.bars[3] = BarLine { number: 4, start_ms: 3500, end_ms: 5000 };
+        song.notes.push(test_note(60, 100, 200, Hand::R, 1));
+        let segments = slice_song(&song, 4);
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].start_bar, segments[0].end_bar), (1, 4));
+        assert_eq!(segments[0].metrics.nps, 0.2);
+    }
+
+    #[test]
+    fn empty_segments_get_floor_metrics_and_level() {
+        let song = test_song(8, 1000, vec![]);
+        for segment in slice_song(&song, 4) {
+            assert_eq!(segment.metrics.nps, 0.0);
+            assert_eq!(segment.metrics.max_polyphony, 1);
+            assert_eq!(segment.metrics.max_jump_semitones, 0);
+            assert_eq!(segment.suggested_level, 1);
+        }
+    }
+
+    #[test]
+    fn chord_grouping_uses_thirty_ms_window() {
+        let mut song = test_song(4, 1000, vec![]);
+        song.notes.push(test_note(60, 0, 500, Hand::R, 1));
+        song.notes.push(test_note(64, 30, 500, Hand::R, 1));
+        song.notes.push(test_note(67, 61, 500, Hand::R, 1));
+        let segment = &slice_song(&song, 4)[0];
+        assert_eq!(segment.metrics.nps, 0.5);
+        assert_eq!(segment.metrics.max_polyphony, 2);
+        assert_eq!(segment.metrics.max_jump_semitones, 4);
+        song.notes[1].start_ms = 31;
+        song.notes[2].start_ms = 62;
+        let segment = &slice_song(&song, 4)[0];
+        assert_eq!(segment.metrics.nps, 0.8);
+        assert_eq!(segment.metrics.max_polyphony, 1);
+    }
+
+    #[test]
+    fn nps_uses_busier_hand_and_rounds_to_one_decimal() {
+        let mut song = test_song(4, 1000, vec![]);
+        for i in 0..7u32 {
+            song.notes.push(test_note(60, i * 500, 400, Hand::R, 1));
+        }
+        song.notes.push(test_note(48, 0, 400, Hand::L, 1));
+        song.notes.push(test_note(48, 2000, 400, Hand::L, 1));
+        let segment = &slice_song(&song, 4)[0];
+        assert_eq!(segment.metrics.nps, 1.8);
+        assert_eq!(segment.metrics.max_polyphony, 1);
+        assert_eq!(segment.metrics.max_jump_semitones, 0);
+    }
+
+    #[test]
+    fn suggested_level_applies_leap_factor() {
+        let mut song = test_song(4, 1000, vec![]);
+        for i in 0..7u32 {
+            song.notes.push(test_note(60, i * 500, 400, Hand::R, 1));
+        }
+        song.notes.push(test_note(80, 3500, 400, Hand::R, 1));
+        let segment = &slice_song(&song, 4)[0];
+        assert_eq!(segment.metrics.max_jump_semitones, 20);
+        assert_eq!(segment.suggested_level, 2);
+    }
+
+    #[test]
+    fn suggested_level_clamps_to_ten() {
+        let mut song = test_song(4, 1000, vec![]);
+        for i in 0..40u32 {
+            let start = i * 100;
+            song.notes.push(test_note(60, start, 80, Hand::R, 1));
+            song.notes.push(test_note(67, start, 80, Hand::R, 1));
+            song.notes.push(test_note(90, start, 80, Hand::R, 1));
+        }
+        song.notes.push(test_note(48, 0, 400, Hand::L, 1));
+        let segment = &slice_song(&song, 4)[0];
+        assert_eq!(segment.metrics.nps, 10.0);
+        assert_eq!(segment.metrics.max_polyphony, 3);
+        assert_eq!(segment.suggested_level, 10);
+    }
+
+    #[test]
+    fn build_lesson_produces_schema_shaped_document() {
+        let mut song = test_song(5, 1000, vec![]);
+        song.notes.push(test_note(60, 0, 500, Hand::R, 1));
+        let lesson = build_lesson(&song, "My Song!", Some("Anonymous"), 4);
+        assert_eq!(lesson.version, "1.0");
+        assert_eq!(lesson.song_id, "my-song");
+        assert_eq!(lesson.instrument, "piano");
+        assert_eq!(lesson.title, "My Song!");
+        assert_eq!(lesson.composer.as_deref(), Some("Anonymous"));
+        assert_eq!(lesson.midi_file, "my-song.mid");
+        assert_eq!(lesson.bpm, 120);
+        assert_eq!(lesson.time_signature, [4, 4]);
+        assert_eq!(lesson.hand_mapping.right_track, 0);
+        assert_eq!(lesson.hand_mapping.left_track, 1);
+        assert!(lesson.notes.is_none());
+        assert_eq!(lesson.segments.len(), 2);
+        assert_eq!(
+            (lesson.segments[0].start_bar, lesson.segments[0].end_bar),
+            (1, 4)
+        );
+        assert_eq!(
+            (lesson.segments[1].start_bar, lesson.segments[1].end_bar),
+            (5, 5)
+        );
+
+        let value = serde_json::to_value(&lesson).unwrap();
+        assert_eq!(value["version"], "1.0");
+        assert_eq!(value["songId"], "my-song");
+        assert_eq!(value["midiFile"], "my-song.mid");
+        assert_eq!(value["timeSignature"], serde_json::json!([4, 4]));
+        assert_eq!(value["handMapping"]["rightTrack"], 0);
+        assert_eq!(value["handMapping"]["leftTrack"], 1);
+        assert_eq!(value["segments"][0]["id"], "seg_01");
+        assert_eq!(value["segments"][0]["name"], "Segment 1");
+        assert_eq!(value["segments"][1]["suggestedLevel"], 1);
+        assert!(value.get("notes").is_none());
+        assert!(value["composer"].is_string());
+    }
+
+    #[test]
+    fn build_lesson_falls_back_for_unslugifiable_title() {
+        let song = test_song(1, 1000, vec![]);
+        let lesson = build_lesson(&song, "!!!", None, 4);
+        assert_eq!(lesson.song_id, "song");
+        assert_eq!(lesson.title, "!!!");
+        assert_eq!(lesson.midi_file, "song.mid");
+
+        let lesson = build_lesson(&song, "   ", None, 4);
+        assert_eq!(lesson.song_id, "song");
+        assert_eq!(lesson.title, "song");
+    }
+
+    #[test]
+    fn lesson_file_round_trips_through_json() {
+        let song = test_song(2, 1000, vec![]);
+        let lesson = build_lesson(&song, "Round Trip", None, 4);
+        let text = serde_json::to_string(&lesson).unwrap();
+        let decoded: LessonFile = serde_json::from_str(&text).unwrap();
+        assert_eq!(decoded, lesson);
+        assert!(!text.contains("composer"));
+        assert!(!text.contains("\"notes\""));
     }
 }

@@ -369,6 +369,44 @@ fn note_goldens(song: &keycraft_lib::midi_parser::ParsedSong) -> Vec<(u8, u32, u
 }
 
 #[test]
+fn ts_change_slices_into_positional_segments_with_metrics() {
+    let song = parsed_song("ts-change.mid");
+
+    let four = keycraft_lib::midi_parser::slice_song(&song, 4);
+    assert_eq!(four.len(), 2);
+    assert_eq!(four[0].id, "seg_01");
+    assert_eq!(four[0].name, "Segment 1");
+    assert_eq!((four[0].start_bar, four[0].end_bar), (1, 4));
+    assert_eq!(four[1].id, "seg_02");
+    assert_eq!(four[1].name, "Segment 2");
+    assert_eq!((four[1].start_bar, four[1].end_bar), (5, 5));
+
+    assert_eq!(four[0].metrics.nps, 2.0);
+    assert_eq!(four[0].metrics.max_polyphony, 1);
+    assert_eq!(four[0].metrics.max_jump_semitones, 5);
+    assert_eq!(four[0].suggested_level, 2);
+
+    assert_eq!(four[1].metrics.nps, 2.0);
+    assert_eq!(four[1].metrics.max_polyphony, 1);
+    assert_eq!(four[1].metrics.max_jump_semitones, 2);
+    assert_eq!(four[1].suggested_level, 2);
+
+    let eight = keycraft_lib::midi_parser::slice_song(&song, 8);
+    assert_eq!(eight.len(), 1);
+    assert_eq!((eight[0].start_bar, eight[0].end_bar), (1, 5));
+    assert_eq!(eight[0].metrics.nps, 2.0);
+    assert_eq!(eight[0].metrics.max_polyphony, 1);
+    assert_eq!(eight[0].metrics.max_jump_semitones, 5);
+    assert_eq!(eight[0].suggested_level, 2);
+
+    let lesson =
+        keycraft_lib::midi_parser::build_lesson(&song, "Ts Change", None, 4);
+    assert_eq!(lesson.song_id, "ts-change");
+    assert_eq!(lesson.midi_file, "ts-change.mid");
+    assert_eq!(lesson.segments.len(), 2);
+}
+
+#[test]
 fn format0_mid_song_golden() {
     let song = parsed_song("format0.mid");
     assert_eq!(song.ppq, 480);
