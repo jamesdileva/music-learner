@@ -14,6 +14,7 @@ const EXPECTED: Record<string, SmfHeader> = {
   "tempo-change.mid": { format: 1, tracks: 2, ppq: 480 },
   "pickup.mid": { format: 0, tracks: 1, ppq: 480 },
   "waltz-3-4.mid": { format: 0, tracks: 1, ppq: 480 },
+  "ts-change.mid": { format: 1, tracks: 3, ppq: 480 },
   "chords.mid": { format: 1, tracks: 3, ppq: 480 },
 };
 
