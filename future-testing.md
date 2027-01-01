@@ -13,13 +13,13 @@ Legend: `[AGENT]` = automatable in CI/tests · `[HUMAN]` = needs a person (ears,
 
 ## Sprint 1: Input & Audio
 
-- [AGENT] Simulated note-on/off sequences light the correct virtual keys and trigger synth events in tests.
-- [AGENT] QWERTY fallback emits the same `NoteEvent` shape as MIDI input (same contract tests).
+- [x] [AGENT] Simulated note-on/off sequences light the correct virtual keys and trigger synth events in tests (`src/input/playerRouter.test.ts`).
+- [x] [AGENT] QWERTY fallback emits the same `NoteEvent` shape as MIDI input (same contract tests) (`src/input/qwerty.test.ts`).
 - [HUMAN] Playing feels immediate on a real USB MIDI keyboard in the installed build (measure: perceived latency vs. synth onset). If bad, decide `cpal` + `rustysynth` now.
 - [HUMAN] Unplug/replug the keyboard mid-session — audio and input recover without restart.
 - [HUMAN] Sustain pedal behavior (held notes ring, no stuck notes on release).
 - [HUMAN] Audio resumes after machine sleep/lock and after switching audio output devices.
-- [AGENT] 64-voice cap: hammering keys never exceeds the cap; oldest-voice stealing is deterministic in tests.
+- [x] [AGENT] 64-voice cap: hammering keys never exceeds the cap; oldest-voice stealing is deterministic in tests (`src/audio/voiceLimiter.test.ts`).
 
 ## Sprint 2: Song Model
 

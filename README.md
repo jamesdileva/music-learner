@@ -2,7 +2,7 @@
 
 **A local-first, standalone Windows piano tutor** — progressive scaffolding, micro-looping, and arcade-style feedback. No subscription walls, no internet dependency, no skill-gating.
 
-> **Status:** Early development (Sprint 0 — skeleton & contracts). The architecture and sprint blueprint are complete; implementation is in progress.
+> **Status:** Early development (Sprint 1 — input & audio: code complete; human latency and MIDI hot-plug checks pending). The architecture and sprint blueprint are complete; implementation is in progress.
 
 ## What is this?
 
@@ -82,4 +82,10 @@ See the [v2 blueprint §9](./architecture-music-learner-v2-claude.md) for full s
 
 [MIT](./LICENSE) © jamesdileva
 
-Bundled content licenses (SoundFont, starter MIDI files) are tracked separately — see the About screen in a future release.
+Bundled content licenses are tracked separately — see the About screen in a future release.
+
+### Bundled assets
+
+| Asset | Path | Source | License |
+|---|---|---|---|
+| Piano SoundFont | `public/soundfonts/piano.sf2` | [GeneralUser GS v2.0.3](https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2) by S. K. Collins (32,319,396 bytes) | GeneralUser GS License v2.0 — free for private or commercial use in software projects; inherits full-use rights of its contained samples. See [`documentation/LICENSE.txt`](https://github.com/mrbumpy409/GeneralUser-GS/blob/main/documentation/LICENSE.txt) in the source repository. |

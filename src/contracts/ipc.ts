@@ -46,6 +46,13 @@ export interface MidiCcPayload {
   atMs: number;
 }
 
+/** Result row of `list_midi_ports`. */
+export interface MidiPortSummary {
+  /** Opaque stable port identifier (midir); use as `portId` on events. */
+  id: string;
+  name: string;
+}
+
 /** Command names exposed by the Rust core. */
 export const Command = {
   greet: "greet",

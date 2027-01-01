@@ -1,49 +1,144 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+/**
+ * App shell (blueprint §2, §9 Sprint 1): routes every player input (Rust
+ * `midi://` events, QWERTY mapper, pointer) through `PlayerRouter` to the
+ * synth and the virtual keyboard; resumes audio on first interaction.
+ */
+
+import { useEffect, useRef, useState } from "react";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { SpessasynthBackend } from "./audio/spessasynthBackend";
+import { VirtualKeyboard } from "./components/VirtualKeyboard";
+import { PlayerRouter } from "./input/playerRouter";
+import { QwertyMapper } from "./input/qwerty";
+import {
+  MidiEvent,
+  type MidiCcPayload,
+  type MidiNoteOffPayload,
+  type MidiNoteOnPayload,
+} from "./contracts/ipc";
 import "./App.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+/** Bundled GeneralUser GS piano sound font (vite `public/` asset). */
+const SOUND_FONT_URL = "/soundfonts/piano.sf2";
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+/** Fixed velocity for pointer input (same rationale as QWERTY input). */
+const POINTER_VELOCITY = 96;
+
+type AudioState = "idle" | "loading" | "ready" | "error";
+
+function App() {
+  const [pressed, setPressed] = useState<ReadonlySet<number>>(() => new Set());
+  const [audioState, setAudioState] = useState<AudioState>("idle");
+  const [latencyMs, setLatencyMs] = useState(0);
+
+  const backendRef = useRef<SpessasynthBackend | null>(null);
+  const routerRef = useRef<PlayerRouter | null>(null);
+  const audioStartedRef = useRef(false);
+
+  function ensureAudio(): void {
+    if (audioStartedRef.current) return;
+    audioStartedRef.current = true;
+    const backend = backendRef.current;
+    if (backend === null) return;
+    setAudioState("loading");
+    backend
+      .init()
+      .then(() => backend.resume())
+      .then(() => {
+        setAudioState("ready");
+        setLatencyMs(backend.measureLatencyMs());
+      })
+      .catch(() => setAudioState("error"));
   }
 
+  if (routerRef.current === null) {
+    const backend = new SpessasynthBackend({ soundFontUrl: SOUND_FONT_URL });
+    backendRef.current = backend;
+    routerRef.current = new PlayerRouter({
+      backend,
+      nowMs: () => Date.now(),
+      onFirstNote: ensureAudio,
+      onPressedChange: (next) => setPressed(new Set(next)),
+    });
+  }
+
+  useEffect(() => {
+    const router = routerRef.current;
+    if (router === null) return;
+
+    const mapper = new QwertyMapper({
+      nowMs: () => Date.now(),
+      onNoteOn: (event) => router.noteOn(event.pitch, event.velocity),
+      onNoteOff: (event) => router.noteOff(event.pitch),
+    });
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      ensureAudio();
+      mapper.keyDown(event.key);
+    };
+    const onKeyUp = (event: KeyboardEvent) => mapper.keyUp(event.key);
+    const onBlur = () => {
+      mapper.releaseAll();
+      router.releaseAll();
+    };
+    const onPointerDown = () => ensureAudio();
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("pointerdown", onPointerDown);
+
+    let unlistens: UnlistenFn[] = [];
+    let cancelled = false;
+    void Promise.all([
+      listen<MidiNoteOnPayload>(MidiEvent.noteOn, (event) =>
+        router.noteOn(event.payload.pitch, event.payload.velocity),
+      ),
+      listen<MidiNoteOffPayload>(MidiEvent.noteOff, (event) =>
+        router.noteOff(event.payload.pitch),
+      ),
+      listen<MidiCcPayload>(MidiEvent.cc, (event) => router.handleCc(event.payload)),
+    ]).then((fns) => {
+      unlistens = fns;
+      if (cancelled) for (const unlisten of fns) unlisten();
+    });
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pointerdown", onPointerDown);
+      for (const unlisten of unlistens) unlisten();
+    };
+  }, []);
+
+  const statusText =
+    audioState === "ready"
+      ? `Audio ready — output latency ${latencyMs.toFixed(1)} ms`
+      : audioState === "loading"
+        ? "Loading piano soundfont…"
+        : audioState === "error"
+          ? "Sound font failed to load"
+          : "Audio starts on your first key press";
+
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
+    <main className="app-shell">
+      <header className="app-header">
+        <h1>KeyCraft</h1>
+        <p className="app-status" data-state={audioState}>
+          {statusText}
+        </p>
+      </header>
+      <VirtualKeyboard
+        pressed={pressed}
+        onNoteOn={(pitch) => routerRef.current?.noteOn(pitch, POINTER_VELOCITY)}
+        onNoteOff={(pitch) => routerRef.current?.noteOff(pitch)}
+      />
+      <p className="app-hint">
+        Play with a MIDI keyboard, your computer keyboard (A–K; Z/X shifts
+        octave), or the mouse.
+      </p>
     </main>
   );
 }
