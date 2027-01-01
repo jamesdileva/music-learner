@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keycraft.app/schemas/lesson-1.0.schema.json",
+  "title": "KeyCraft lesson.json",
+  "description": "Sidecar lesson file describing a song, its hand mapping, finger hints and sliced segments (blueprint §3.3).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "songId",
+    "instrument",
+    "title",
+    "midiFile",
+    "bpm",
+    "timeSignature",
+    "handMapping",
+    "segments"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+$"
+    },
+    "songId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "instrument": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "composer": {
+      "type": "string"
+    },
+    "midiFile": {
+      "type": "string",
+      "pattern": "\\.[mM][iI][dD]$"
+    },
+    "bpm": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 400
+    },
+    "timeSignature": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": 1, "maximum": 32 },
+        { "type": "integer", "minimum": 1, "maximum": 32 }
+      ],
+      "items": false
+    },
+    "handMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rightTrack", "leftTrack"],
+      "properties": {
+        "rightTrack": { "type": "integer", "minimum": 0 },
+        "leftTrack": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bar", "beat", "pitch"],
+        "properties": {
+          "bar": { "type": "integer", "minimum": 1 },
+          "beat": { "type": "integer", "minimum": 1 },
+          "pitch": { "type": "integer", "minimum": 0, "maximum": 127 },
+          "finger": { "type": "integer", "minimum": 1, "maximum": 5 }
+        }
+      }
+    },
+    "segments": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "startBar", "endBar", "suggestedLevel", "metrics"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "startBar": { "type": "integer", "minimum": 1 },
+          "endBar": { "type": "integer", "minimum": 1 },
+          "suggestedLevel": { "type": "integer", "minimum": 1, "maximum": 10 },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["nps", "maxPolyphony", "maxJumpSemitones"],
+            "properties": {
+              "nps": { "type": "number", "minimum": 0 },
+              "maxPolyphony": { "type": "integer", "minimum": 1 },
+              "maxJumpSemitones": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

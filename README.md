@@ -32,12 +32,31 @@
 - [`architecture-music-learner-v2-claude.md`](./architecture-music-learner-v2-claude.md) — **authoritative** architecture & sprint blueprint (v2). Includes the core engine spec (clock/matching/note contract), database schema, directory structure, agent working rules, and the Sprint 0–7 plan.
 - [`architecture-music-learner.md`](./architecture-music-learner.md) — v1 blueprint, kept for historical reference (superseded by v2).
 - [`AGENTS.md`](./AGENTS.md) — working rules for AI agents and contributors.
+- [`future-testing.md`](./future-testing.md) — manual/`[HUMAN]` testing backlog and deferred edge cases per sprint.
 
 ## Development
 
 Requirements: Node.js (LTS), Rust (stable), [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
 
-Commands will be finalized in Sprint 0 (`npm test`, `npm run typecheck`, `cargo test`, `cargo clippy` per the blueprint's definition of done).
+```bash
+npm install          # install JS dependencies (lockfile committed)
+npm run fixtures     # regenerate deterministic .mid fixtures in testdata/
+npm test             # vitest — contract + fixture tests
+npm run typecheck    # tsc for app and node configs
+npm run lint         # eslint
+npm run dev          # vite dev server (frontend only)
+npm run tauri dev    # full app in development mode
+npm run tauri build  # release build + NSIS installer under src-tauri/target/release/bundle/nsis/
+```
+
+Rust checks (run from `src-tauri/`):
+
+```bash
+cargo test
+cargo clippy --all-targets
+```
+
+See [`future-testing.md`](./future-testing.md) for the manual/`[HUMAN]` testing backlog.
 
 ## Project layout
 

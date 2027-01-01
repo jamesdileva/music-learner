@@ -26,5 +26,9 @@ Desktop.ini
 
 # Editor
 .idea/
+.vscode/
 *.swp
 *~
+
+# Build artifacts
+*.tsbuildinfo
