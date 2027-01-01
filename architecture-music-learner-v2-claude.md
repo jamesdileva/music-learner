@@ -273,10 +273,10 @@ keycraft/
 Order: 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7. "Parallel" lists work that can be split between agents inside a sprint.
 
 ### Sprint 0: Skeleton & Contracts
-- [ ] Scaffold Tauri v2 + React + TS, test runners and lint.
-- [ ] Define `NoteEvent`, IPC event payloads and commands, `lesson.json` JSON Schema.
-- [ ] Add `.mid` test fixtures (Format 0, Format 1, tempo change, pickup bar, 3/4, chords).
-- [ ] Build an installer from the empty app.
+- [x] Scaffold Tauri v2 + React + TS, test runners and lint.
+- [x] Define `NoteEvent`, IPC event payloads and commands, `lesson.json` JSON Schema.
+- [x] Add `.mid` test fixtures (Format 0, Format 1, tempo change, pickup bar, 3/4, chords).
+- [x] Build an installer from the empty app.
 - **Done when:** checks pass and **[HUMAN]** the installed app opens from a desktop shortcut.
 - **Parallel:** none. Everything depends on this.
 
