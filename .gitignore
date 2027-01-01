@@ -1,0 +1,30 @@
+# Node
+node_modules/
+dist/
+npm-debug.log*
+
+# Rust / Tauri
+target/
+src-tauri/gen/schemas/
+
+# Logs
+*.log
+
+# Environment
+.env
+.env.local
+
+# Local databases (dev artifacts)
+*.db
+*.db-shm
+*.db-wal
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Editor
+.idea/
+*.swp
+*~
