@@ -2,7 +2,7 @@
 
 **A local-first, standalone Windows piano tutor** — progressive scaffolding, micro-looping, and arcade-style feedback. No subscription walls, no internet dependency, no skill-gating.
 
-> **Status:** Early development (Sprint 1 — input & audio, in progress). The architecture and sprint blueprint are complete; implementation is in progress.
+> **Status:** Early development (Sprint 1 — input & audio: code complete; human latency and MIDI hot-plug checks pending). The architecture and sprint blueprint are complete; implementation is in progress.
 
 ## What is this?
 
