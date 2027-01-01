@@ -1,0 +1,48 @@
+.virtual-keyboard {
+  position: relative;
+  height: 150px;
+  min-width: 320px;
+  user-select: none;
+  touch-action: none;
+  background: #141417;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.virtual-keyboard .vk-key {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 0 6px;
+  border: 1px solid #8a8a93;
+  border-radius: 0 0 4px 4px;
+  background: linear-gradient(#ffffff, #ececf1);
+  cursor: pointer;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  font: 10px/1.2 system-ui, sans-serif;
+  color: #7a7a85;
+}
+
+.virtual-keyboard .vk-key-black {
+  z-index: 2;
+  top: 0;
+  bottom: auto;
+  height: 60%;
+  border-color: #000;
+  border-radius: 0 0 3px 3px;
+  background: linear-gradient(#2a2a30, #101013);
+  color: #55555f;
+}
+
+.virtual-keyboard .vk-key[aria-pressed="true"] {
+  background: #3f7ce0;
+  border-color: #2a5cb0;
+}
+
+.virtual-keyboard .vk-key-black[aria-pressed="true"] {
+  background: #2456a8;
+}
