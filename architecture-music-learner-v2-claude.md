@@ -281,8 +281,8 @@ Order: 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7. "Parallel" lists work that c
 - **Parallel:** none. Everything depends on this.
 
 ### Sprint 1: Input & Audio (highest technical risk)
-- [ ] `midir` discovery, reconnect, note-on/off and sustain events.
-- [ ] QWERTY fallback with octave shift, emitting the same events.
+- [x] `midir` discovery, reconnect, note-on/off and sustain events.
+- [x] QWERTY fallback with octave shift, emitting the same events.
 - [ ] `spessasynth_lib` AudioWorklet with bundled SoundFont, 64-voice cap, resume audio on first interaction.
 - [ ] `VirtualKeyboard` reflecting live input.
 - **Done when:** a simulated note sequence lights keys and triggers the synth in tests; **[HUMAN]** playing feels immediate on a real keyboard in the installed build, and unplug/replug works. If latency is bad, decide on `cpal` + `rustysynth` now.
