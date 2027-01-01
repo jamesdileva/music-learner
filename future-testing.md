@@ -15,10 +15,10 @@ Legend: `[AGENT]` = automatable in CI/tests · `[HUMAN]` = needs a person (ears,
 
 - [x] [AGENT] Simulated note-on/off sequences light the correct virtual keys and trigger synth events in tests (`src/input/playerRouter.test.ts`).
 - [x] [AGENT] QWERTY fallback emits the same `NoteEvent` shape as MIDI input (same contract tests) (`src/input/qwerty.test.ts`).
-- [HUMAN] Playing feels immediate on a real USB MIDI keyboard in the installed build (measure: perceived latency vs. synth onset). If bad, decide `cpal` + `rustysynth` now.
-- [HUMAN] Unplug/replug the keyboard mid-session — audio and input recover without restart.
-- [HUMAN] Sustain pedal behavior (held notes ring, no stuck notes on release).
-- [HUMAN] Audio resumes after machine sleep/lock and after switching audio output devices.
+- [x] [HUMAN] Playing feels immediate on a real USB MIDI keyboard (verified by user 2026-01-01: presses sound immediately; no `cpal`+`rustysynth` switch needed).
+- [ ] [HUMAN] Unplug/replug the keyboard mid-session — audio and input recover without restart. *(not tested — user rarely unplugs)*
+- [ ] [HUMAN] Sustain pedal behavior (held notes ring, no stuck notes on release).
+- [ ] [HUMAN] Audio resumes after machine sleep/lock and after switching audio output devices. *(not tested — sleep disabled on test machine)*
 - [x] [AGENT] 64-voice cap: hammering keys never exceeds the cap; oldest-voice stealing is deterministic in tests (`src/audio/voiceLimiter.test.ts`).
 
 ## Sprint 2: Song Model
