@@ -39,7 +39,7 @@ Legend: `[AGENT]` = automatable in CI/tests · `[HUMAN]` = needs a person (ears,
 
 ## Sprint 4: Persistence, Ghost & Blind
 
-- [AGENT] Pass rules are unit-tested (mastery tiers, thresholds).
+- [x] Pass rules are unit-tested (mastery tiers, thresholds).
 - [x] Progress survives a simulated restart (fresh DB connection reads back written state).
 - [HUMAN] Kill the app mid-session (Task Manager) — no corrupt database on next launch.
 - [HUMAN] Latency calibration setting produces a noticeable, correct improvement in hit registration.

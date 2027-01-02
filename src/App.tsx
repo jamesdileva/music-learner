@@ -26,6 +26,7 @@ import {
   type SongSummary,
 } from "./contracts/ipc";
 import { PracticeHost, type PracticeSnapshot } from "./practice/practiceHost";
+import { segmentXp } from "./engine/passRules";
 import { loadLesson } from "./song/lessonLoader";
 import "./App.css";
 
@@ -230,8 +231,8 @@ function App() {
   }, []);
 
   /** Logs a completed Wait-mode segment as a practice session (blueprint
-   *  §6). One record per completion episode; XP/assists arrive with the
-   *  pass-rules module (Sprint 4, task 4.3). */
+   *  §6). One record per completion episode; XP comes from the pass-rules
+   *  module. Accuracy/assists arrive with the Ghost/Blind engine (Sprint 4). */
   useEffect(() => {
     const current = sessionRef.current;
     if (current === null || snapshot === null) return;
@@ -243,15 +244,16 @@ function App() {
     const key = `${current.songId}:${snapshot.segmentId}`;
     if (recordedCompletionRef.current === key) return;
     recordedCompletionRef.current = key;
+    const speedPct = Math.round(snapshot.playbackSpeed * 100);
     const input: PracticeSessionInput = {
       songId: current.songId,
       segmentId: snapshot.segmentId,
       handMode: snapshot.handMode,
       mode: snapshot.mode,
-      speedPct: Math.round(snapshot.playbackSpeed * 100),
+      speedPct,
       assists: 0,
       passed: true,
-      xpAwarded: 0,
+      xpAwarded: segmentXp({ mode: snapshot.mode, speedPct, passed: true }),
       missedPitches: [],
     };
     invoke(Command.recordPracticeSession, { input }).catch(
