@@ -291,7 +291,7 @@ Order: 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7. "Parallel" lists work that c
 ### Sprint 2: Song Model
 - [x] `midly` parsing with tempo map and bar lines; hand assignment; 4-bar slicing.
 - [x] Load and validate `lesson.json`; copy imports into app data.
-- [ ] Two starter songs with fingering.
+- [x] Two starter songs with fingering.
 - **Done when:** every fixture yields expected note times (±1 ms), bars and hands.
 - **Parallel:** parser, schema loader, content.
 

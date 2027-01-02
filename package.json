@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "fixtures": "node scripts/generate-midi-fixtures.mjs"
+    "fixtures": "node scripts/generate-midi-fixtures.mjs",
+    "starter-songs": "node scripts/generate-starter-songs.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
