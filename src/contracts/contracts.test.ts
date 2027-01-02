@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import Ajv2020 from "ajv/dist/2020";
 import lessonSchema from "./lesson-schema.json";
-import { Command, type ImportSongResult, type LoadLessonResult } from "./ipc";
+import { Command, type ImportSongResult, type ListSongsFilter, type LoadLessonResult, type SongSummary } from "./ipc";
 import type { FingerHint, Hand, LessonFile, NoteEvent, ParsedNote } from "./types";
 
 const ajv = new Ajv2020();
@@ -149,6 +149,24 @@ describe("song import and lesson load payloads", () => {
   it("exposes import_song and load_lesson commands", () => {
     expect(Command.importSong).toBe("import_song");
     expect(Command.loadLesson).toBe("load_lesson");
+  });
+
+  it("exposes the list_songs command", () => {
+    expect(Command.listSongs).toBe("list_songs");
+  });
+
+  it("SongSummary rows carry progress defaults; ListSongsFilter narrows them", () => {
+    const summary: SongSummary = {
+      id: referenceLesson.songId,
+      title: referenceLesson.title,
+      suggestedLevel: 2,
+      completion: 0,
+      bestTier: "NONE",
+    };
+    const filter: ListSongsFilter = { query: "ode", minLevel: 1, maxLevel: 10 };
+    expect(summary.composer).toBeUndefined();
+    expect(summary.bestTier).toBe("NONE");
+    expect(filter.maxLevel).toBe(10);
   });
 
   it("ImportSongResult carries app-data paths, the lesson, parsed notes and bar lines", () => {

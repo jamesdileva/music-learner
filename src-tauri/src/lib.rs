@@ -17,6 +17,13 @@ fn list_midi_ports() -> Vec<midi_io::MidiPortSummary> {
 }
 
 #[tauri::command]
+fn list_songs(
+    filter: Option<song_store::ListSongsFilter>,
+) -> Result<Vec<song_store::SongSummary>, String> {
+    song_store::list_songs(filter.as_ref()).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 fn import_song(
     source_path: String,
     title: Option<String>,
@@ -77,6 +84,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             list_midi_ports,
+            list_songs,
             import_song,
             load_lesson
         ])

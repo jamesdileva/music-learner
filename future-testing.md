@@ -24,15 +24,15 @@ Legend: `[AGENT]` = automatable in CI/tests · `[HUMAN]` = needs a person (ears,
 ## Sprint 2: Song Model
 
 - [x] [AGENT] Every fixture yields expected note times (±1 ms), bar numbers, and hand assignments (extend `src-tauri/tests/fixtures.rs`).
-- [AGENT] Tempo-map correctness: song time derived from `AudioContext.currentTime`, not per-frame accumulation (injected-clock tests).
+- [x] [AGENT] Tempo-map correctness: song time derived from `AudioContext.currentTime`, not per-frame accumulation (injected-clock tests) (`src/engine/transport.test.ts`).
 - [x] [AGENT] Malformed MIDI handling: truncated files, empty tracks, running-status messages, SysEx-heavy files — parser returns errors, never panics.
 - [HUMAN] Load a real-world MIDI file (not one of our fixtures) and confirm bar slicing feels musically correct.
 - [HUMAN] Confirm each bundled starter song's source + license before Sprint 7 shipping.
 
 ## Sprint 3: Playable Core
 
-- [AGENT] Scripted-input tests cover chords, repeated notes, wrong notes, and A-B looping (no state leaks between loops).
-- [AGENT] Speed change 50–125% mid-playback keeps note matching correct (transport applies speed; `NoteEvent` times stay at 100%).
+- [x] [AGENT] Scripted-input tests cover chords, repeated notes, wrong notes, and A-B looping (no state leaks between loops) (`src/engine/tutorStateMachine.test.ts`, `src/engine/transport.test.ts`, `src/practice/practiceHost.test.ts`).
+- [x] [AGENT] Speed change 50–125% mid-playback keeps note matching correct (transport applies speed; `NoteEvent` times stay at 100%) (`src/engine/transport.test.ts`).
 - [HUMAN] One song playable end to end without stuck notes (visual + auditory check).
 - [HUMAN] Loop seams are click-free; falling-note highway is smooth at 60fps on a low-end GPU.
 - [HUMAN] High-DPI (150%/200% scaling) rendering is correct.

@@ -16,13 +16,18 @@
 //!   `.mid` file it names, with the MIDI re-parsed into notes. Both results
 //!   also carry the song's bar lines so the frontend can play and loop
 //!   segments in exact song time.
+//! - `list_songs`/`list_songs_from` summarize every stored song from its
+//!   `lesson.json` sidecar (title, composer, the hardest segment's level),
+//!   optionally filtered. Progress fields (`completion`, `best_tier`) stay
+//!   at their no-progress defaults until the profile database lands; a
+//!   corrupt sidecar hides its song instead of failing the listing.
 
 use std::env;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::midi_parser::{self, BarLine, LessonFile, ParsedNote};
 
@@ -90,6 +95,40 @@ pub struct LoadedLesson {
     pub bars: Vec<BarLine>,
 }
 
+/// Speed tier per segment (contracts `SpeedTier`; DB: `segment_progress`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum SpeedTier {
+    None,
+    Bronze,
+    Silver,
+    Gold,
+}
+
+/// Input for `list_songs` filtering (contracts `ListSongsFilter`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListSongsFilter {
+    pub query: Option<String>,
+    pub min_level: Option<u8>,
+    pub max_level: Option<u8>,
+}
+
+/// A row of `list_songs` (contracts `SongSummary`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongSummary {
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub composer: Option<String>,
+    /// The hardest segment's suggested level.
+    pub suggested_level: u8,
+    /// 0..1 across all segments; no progress store yet, so always 0.
+    pub completion: f64,
+    pub best_tier: SpeedTier,
+}
+
 pub fn import(
     source_path: &str,
     title: Option<&str>,
@@ -144,6 +183,94 @@ pub fn load_from(song_dir: &Path) -> Result<LoadedLesson, ImportError> {
         notes: song.notes,
         bars: song.bars,
     })
+}
+
+pub fn list_songs(filter: Option<&ListSongsFilter>) -> Result<Vec<SongSummary>, ImportError> {
+    list_songs_from(&app_data_songs_root()?, filter)
+}
+
+pub fn list_songs_from(
+    root: &Path,
+    filter: Option<&ListSongsFilter>,
+) -> Result<Vec<SongSummary>, ImportError> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(ImportError::Io(err)),
+    };
+    let mut summaries = Vec::new();
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let lesson_path = entry.path().join(LESSON_FILE_NAME);
+        if !lesson_path.is_file() {
+            continue;
+        }
+        let lesson: LessonFile =
+            match serde_json::from_str(&fs::read_to_string(&lesson_path)?) {
+                Ok(lesson) => lesson,
+                Err(_) => continue,
+            };
+        let suggested_level = lesson
+            .segments
+            .iter()
+            .map(|segment| segment.suggested_level)
+            .max()
+            .unwrap_or(1);
+        if !matches_filter(&lesson, suggested_level, filter) {
+            continue;
+        }
+        summaries.push(SongSummary {
+            id: lesson.song_id,
+            title: lesson.title,
+            composer: lesson.composer,
+            suggested_level,
+            completion: 0.0,
+            best_tier: SpeedTier::None,
+        });
+    }
+    summaries.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    Ok(summaries)
+}
+
+fn matches_filter(
+    lesson: &LessonFile,
+    suggested_level: u8,
+    filter: Option<&ListSongsFilter>,
+) -> bool {
+    let Some(filter) = filter else { return true };
+    if let Some(query) = filter
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|query| !query.is_empty())
+    {
+        let needle = query.to_lowercase();
+        let title_hit = lesson.title.to_lowercase().contains(&needle);
+        let composer_hit = lesson
+            .composer
+            .as_deref()
+            .is_some_and(|composer| composer.to_lowercase().contains(&needle));
+        if !title_hit && !composer_hit {
+            return false;
+        }
+    }
+    if filter
+        .min_level
+        .is_some_and(|min| suggested_level < min)
+    {
+        return false;
+    }
+    if filter
+        .max_level
+        .is_some_and(|max| suggested_level > max)
+    {
+        return false;
+    }
+    true
 }
 
 pub fn app_data_songs_root() -> Result<PathBuf, ImportError> {
@@ -417,6 +544,125 @@ mod tests {
         let dir = temp_root();
         let seeded = seed_starter_packs(&dir.join("songs"), &dir.join("absent")).expect("seed");
         assert!(seeded.is_empty());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    fn write_lesson_only(songs: &Path, song_id: &str, title: &str, composer: Option<&str>, level: u8) {
+        let dir = songs.join(song_id);
+        fs::create_dir_all(&dir).expect("song dir");
+        let mut lesson = serde_json::json!({
+            "version": "1.0",
+            "songId": song_id,
+            "instrument": "piano",
+            "title": title,
+            "midiFile": format!("{song_id}.mid"),
+            "bpm": 120,
+            "timeSignature": [4, 4],
+            "handMapping": { "rightTrack": 1, "leftTrack": 2 },
+            "segments": [
+                {
+                    "id": format!("{song_id}_seg_01"),
+                    "name": "Segment 1",
+                    "startBar": 1,
+                    "endBar": 1,
+                    "suggestedLevel": level,
+                    "metrics": { "nps": 0.0, "maxPolyphony": 1, "maxJumpSemitones": 0 }
+                }
+            ]
+        });
+        if let Some(composer) = composer {
+            lesson["composer"] = serde_json::json!(composer);
+        }
+        fs::write(
+            dir.join(LESSON_FILE_NAME),
+            serde_json::to_string_pretty(&lesson).expect("lesson json"),
+        )
+        .expect("write lesson");
+    }
+
+    #[test]
+    fn list_songs_summarizes_stored_lessons() {
+        let dir = temp_root();
+        let songs = dir.join("songs");
+        write_lesson_only(&songs, "zebra", "Zebra Song", None, 3);
+        write_lesson_only(&songs, "alpha", "Alpha Song", Some("J. Doe"), 5);
+
+        let listed = list_songs_from(&songs, None).expect("list");
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, "alpha");
+        assert_eq!(listed[0].title, "Alpha Song");
+        assert_eq!(listed[0].composer.as_deref(), Some("J. Doe"));
+        assert_eq!(listed[0].suggested_level, 5);
+        assert_eq!(listed[0].completion, 0.0);
+        assert_eq!(listed[0].best_tier, SpeedTier::None);
+        assert_eq!(listed[1].id, "zebra");
+        assert_eq!(listed[1].composer, None);
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn list_songs_filters_by_query_and_level() {
+        let dir = temp_root();
+        let songs = dir.join("songs");
+        write_lesson_only(&songs, "alpha", "Alpha Song", Some("J. Doe"), 5);
+        write_lesson_only(&songs, "zebra", "Zebra Song", None, 3);
+
+        let query = |q: &str| {
+            list_songs_from(
+                &songs,
+                Some(&ListSongsFilter {
+                    query: Some(q.to_string()),
+                    ..Default::default()
+                }),
+            )
+            .expect("list")
+        };
+        assert_eq!(query("zebra").len(), 1);
+        assert_eq!(query("ZEBRA")[0].id, "zebra");
+        assert_eq!(query("j. doe")[0].id, "alpha");
+        assert!(query("nope").is_empty());
+
+        let levels = |min: Option<u8>, max: Option<u8>| {
+            list_songs_from(
+                &songs,
+                Some(&ListSongsFilter {
+                    query: None,
+                    min_level: min,
+                    max_level: max,
+                }),
+            )
+            .expect("list")
+        };
+        assert_eq!(levels(Some(4), None)[0].id, "alpha");
+        assert_eq!(levels(None, Some(4))[0].id, "zebra");
+        assert!(levels(Some(6), None).is_empty());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn list_songs_skips_corrupt_and_lessonless_dirs() {
+        let dir = temp_root();
+        let songs = dir.join("songs");
+        write_lesson_only(&songs, "alpha", "Alpha Song", None, 2);
+        fs::create_dir_all(songs.join("broken")).expect("broken dir");
+        fs::write(
+            songs.join("broken").join(LESSON_FILE_NAME),
+            "{ not json",
+        )
+        .expect("corrupt lesson");
+        fs::create_dir_all(songs.join("empty")).expect("empty dir");
+
+        let listed = list_songs_from(&songs, None).expect("list");
+        let ids: Vec<&str> = listed.iter().map(|summary| summary.id.as_str()).collect();
+        assert_eq!(ids, vec!["alpha"]);
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn list_songs_is_empty_when_the_root_is_missing() {
+        let dir = temp_root();
+        let listed = list_songs_from(&dir.join("absent"), None).expect("list");
+        assert!(listed.is_empty());
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 

@@ -22,6 +22,7 @@ import {
   type MidiCcPayload,
   type MidiNoteOffPayload,
   type MidiNoteOnPayload,
+  type SongSummary,
 } from "./contracts/ipc";
 import { PracticeHost, type PracticeSnapshot } from "./practice/practiceHost";
 import { loadLesson } from "./song/lessonLoader";
@@ -32,13 +33,6 @@ const SOUND_FONT_URL = "/soundfonts/piano.sf2";
 
 /** Fixed velocity for pointer input (same rationale as QWERTY input). */
 const POINTER_VELOCITY = 96;
-
-/** Starter packs seeded into app data on first run; the song store listing
- *  replaces this picker (blueprint §9, Sprint 3 task 3.6). */
-const STARTER_SONGS: { id: string; title: string }[] = [
-  { id: "ode-to-joy", title: "Ode to Joy" },
-  { id: "twinkle-twinkle", title: "Twinkle Twinkle" },
-];
 
 type AudioState = "idle" | "loading" | "ready" | "error";
 
@@ -53,6 +47,9 @@ function App() {
   const [latencyMs, setLatencyMs] = useState(0);
   const [session, setSession] = useState<PracticeSession | null>(null);
   const [snapshot, setSnapshot] = useState<PracticeSnapshot | null>(null);
+  const [songs, setSongs] = useState<SongSummary[]>([]);
+  const [songsLoaded, setSongsLoaded] = useState(false);
+  const [songsError, setSongsError] = useState<string | null>(null);
   const [loadingSongId, setLoadingSongId] = useState<string | null>(null);
   const [songError, setSongError] = useState<string | null>(null);
 
@@ -206,6 +203,24 @@ function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    invoke<SongSummary[]>(Command.listSongs)
+      .then((list) => {
+        if (cancelled) return;
+        setSongs(list);
+        setSongsLoaded(true);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setSongsError(error instanceof Error ? error.message : String(error));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const statusText =
     audioState === "ready"
       ? `Audio ready — output latency ${latencyMs.toFixed(1)} ms`
@@ -238,7 +253,7 @@ function App() {
       ) : (
         <>
           <div className="app-songs">
-            {STARTER_SONGS.map((song) => (
+            {songs.map((song) => (
               <button
                 key={song.id}
                 type="button"
@@ -247,14 +262,24 @@ function App() {
               >
                 {loadingSongId === song.id
                   ? "Loading…"
-                  : `Practice: ${song.title}`}
+                  : `Practice: ${song.title}${
+                      song.composer !== undefined ? ` — ${song.composer}` : ""
+                    } (Level ${song.suggestedLevel})`}
               </button>
             ))}
           </div>
+          {songsError !== null && (
+            <p className="app-status" data-state="error" role="alert">
+              {songsError}
+            </p>
+          )}
           {songError !== null && (
             <p className="app-status" data-state="error" role="alert">
               {songError}
             </p>
+          )}
+          {songsLoaded && songs.length === 0 && songsError === null && (
+            <p className="app-hint">No songs stored yet.</p>
           )}
           <VirtualKeyboard
             pressed={pressed}
