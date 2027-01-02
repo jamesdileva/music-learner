@@ -36,6 +36,7 @@ function createFakeBackend(): SynthBackend & { calls: BackendCall[] } {
       calls.push({ kind: "allNotesOff" });
     },
     resume: () => Promise.resolve(),
+    currentTimeMs: () => 0,
     measureLatencyMs: () => 0,
     destroy: () => {},
   };

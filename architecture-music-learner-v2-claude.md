@@ -297,7 +297,7 @@ Order: 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7. "Parallel" lists work that c
 
 ### Sprint 3: Playable Core (first usable version)
 - [x] Transport on the audio clock with `50–125%` speed and A-B loop.
-- [ ] Canvas falling-note highway and key highlights.
+- [x] Canvas falling-note highway and key highlights.
 - [ ] Demo and Wait modes, hand isolation, accompaniment/mute, minimal song picker.
 - **Done when:** scripted-input tests cover chords, repeated notes, wrong notes and looping; **[HUMAN]** one song is playable end to end without stuck notes.
 - **Parallel:** transport + engine, renderer.

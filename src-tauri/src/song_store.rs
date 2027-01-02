@@ -153,6 +153,48 @@ pub fn app_data_songs_root() -> Result<PathBuf, ImportError> {
         .join(SONGS_DIR_NAME))
 }
 
+/// Copies bundled starter packs into the songs root on first run.
+///
+/// Every `<slug>.lesson.json` in `starter_dir` becomes
+/// `<songs_root>/<songId>/` holding its `.mid` (under the lesson's
+/// `midiFile` name) and the `lesson.json` sidecar. Existing song dirs are
+/// never overwritten (user edits survive); entries whose midi file is
+/// missing are skipped. Returns the seeded song ids, in sorted order.
+pub fn seed_starter_packs(
+    songs_root: &Path,
+    starter_dir: &Path,
+) -> Result<Vec<String>, ImportError> {
+    let mut seeded = Vec::new();
+    let entries = match fs::read_dir(starter_dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(seeded),
+        Err(err) => return Err(ImportError::Io(err)),
+    };
+    let mut lesson_paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    lesson_paths.sort();
+    for lesson_path in lesson_paths {
+        let text = fs::read_to_string(&lesson_path)?;
+        let lesson: LessonFile = serde_json::from_str(&text)?;
+        let song_dir = songs_root.join(&lesson.song_id);
+        if song_dir.join(LESSON_FILE_NAME).exists() {
+            continue;
+        }
+        let midi_path = starter_dir.join(&lesson.midi_file);
+        if !midi_path.is_file() {
+            continue;
+        }
+        fs::create_dir_all(&song_dir)?;
+        fs::copy(&midi_path, song_dir.join(&lesson.midi_file))?;
+        fs::copy(&lesson_path, song_dir.join(LESSON_FILE_NAME))?;
+        seeded.push(lesson.song_id);
+    }
+    Ok(seeded)
+}
+
 fn derive_title(source_path: &str, title: Option<&str>) -> String {
     match title.map(str::trim) {
         Some(trimmed) if !trimmed.is_empty() => trimmed.to_string(),
@@ -285,6 +327,97 @@ mod tests {
     fn app_data_songs_root_points_at_keycraft() {
         let root = app_data_songs_root().expect("APPDATA");
         assert!(root.ends_with(Path::new(APP_DIR_NAME).join(SONGS_DIR_NAME)));
+    }
+
+    fn write_starter_pack(starter_dir: &Path, song_id: &str, with_midi: bool) {
+        fs::create_dir_all(starter_dir).expect("starter dir");
+        let lesson = serde_json::json!({
+            "version": "1.0",
+            "songId": song_id,
+            "instrument": "piano",
+            "title": song_id,
+            "midiFile": format!("{song_id}.mid"),
+            "bpm": 120,
+            "timeSignature": [4, 4],
+            "handMapping": { "rightTrack": 1, "leftTrack": 2 },
+            "segments": [
+                {
+                    "id": format!("{song_id}_seg_01"),
+                    "name": "Segment 1",
+                    "startBar": 1,
+                    "endBar": 1,
+                    "suggestedLevel": 1,
+                    "metrics": { "nps": 0.0, "maxPolyphony": 1, "maxJumpSemitones": 0 }
+                }
+            ]
+        });
+        fs::write(
+            starter_dir.join(format!("{song_id}.lesson.json")),
+            serde_json::to_string_pretty(&lesson).expect("lesson json"),
+        )
+        .expect("write lesson");
+        if with_midi {
+            fs::write(starter_dir.join(format!("{song_id}.mid")), fixture_bytes())
+                .expect("write midi");
+        }
+    }
+
+    #[test]
+    fn seed_starter_packs_copies_lessons_and_midis() {
+        let dir = temp_root();
+        let songs = dir.join("songs");
+        let starter = dir.join("starter");
+        write_starter_pack(&starter, "demo-song", true);
+        fs::write(starter.join("CREDITS.md"), "not a lesson").expect("credits");
+
+        let seeded = seed_starter_packs(&songs, &starter).expect("seed");
+        assert_eq!(seeded, vec!["demo-song".to_string()]);
+        assert!(songs.join("demo-song").join("demo-song.mid").is_file());
+        assert!(songs.join("demo-song").join(LESSON_FILE_NAME).is_file());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn seed_starter_packs_skips_existing_song_dirs() {
+        let dir = temp_root();
+        let songs = dir.join("songs");
+        let starter = dir.join("starter");
+        write_starter_pack(&starter, "demo-song", true);
+        seed_starter_packs(&songs, &starter).expect("first seed");
+
+        // A user-edited sidecar survives re-seeding.
+        fs::write(
+            songs.join("demo-song").join(LESSON_FILE_NAME),
+            "{\"edited\":true}",
+        )
+        .expect("edit lesson");
+        let seeded = seed_starter_packs(&songs, &starter).expect("second seed");
+        assert!(seeded.is_empty());
+        let stored =
+            fs::read_to_string(songs.join("demo-song").join(LESSON_FILE_NAME)).expect("read");
+        assert_eq!(stored, "{\"edited\":true}");
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn seed_starter_packs_skips_entries_without_their_midi() {
+        let dir = temp_root();
+        let songs = dir.join("songs");
+        let starter = dir.join("starter");
+        write_starter_pack(&starter, "demo-song", false);
+
+        let seeded = seed_starter_packs(&songs, &starter).expect("seed");
+        assert!(seeded.is_empty());
+        assert!(!songs.join("demo-song").exists());
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn seed_starter_packs_tolerates_a_missing_starter_dir() {
+        let dir = temp_root();
+        let seeded = seed_starter_packs(&dir.join("songs"), &dir.join("absent")).expect("seed");
+        assert!(seeded.is_empty());
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]
