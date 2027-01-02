@@ -171,6 +171,39 @@ function waltz() {
 }
 
 // ---------------------------------------------------------------------------
+// ts-change.mid — format 1, 1 bar of 4/4 then 3/4 from bar 2 (t=1920) on.
+// Conductor + RH (16 quarter notes) + LH (5 beat-1 bass notes). 5 bars,
+// song ends exactly on a bar boundary (7680 ticks, no pickup).
+// ---------------------------------------------------------------------------
+function tsChange() {
+  const cond = conductor([metaAt(4 * QUARTER, 0x58, [3, 2, 24, 8])]);
+  const barStarts = [0, 4, 7, 10, 13]; // quarter-note offsets: 0/1920/3360/4800/6240
+  const rhPitches = [
+    [60, 62, 64, 65],
+    [67, 69, 71],
+    [72, 74, 76],
+    [77, 79, 81],
+    [83, 84, 86],
+  ];
+  const lhPitches = [48, 43, 45, 41, 40];
+  const rhEvents = [];
+  rhPitches.forEach((pitches, bar) => {
+    pitches.forEach((p, i) => {
+      const t = (barStarts[bar] + i) * QUARTER;
+      rhEvents.push(on(t, 0, p), off(t + QUARTER, 0, p));
+    });
+  });
+  const rh = track(rhEvents);
+  const lh = track(
+    lhPitches.flatMap((p, bar) => {
+      const t = barStarts[bar] * QUARTER;
+      return [on(t, 1, p), off(t + QUARTER, 1, p)];
+    }),
+  );
+  return { bytes: smfFile(1, [cond, rh, lh]), noteOns: rh.noteOns + lh.noteOns };
+}
+
+// ---------------------------------------------------------------------------
 // chords.mid — format 1, 2 bars of 4/4 with block chords: RH plays half-note
 // triads, LH whole-note roots. 3 tracks, 8 note-ons, includes simultaneous
 // (delta-0) note groups.
@@ -190,6 +223,7 @@ const fixtures = {
   "tempo-change.mid": tempoChange(),
   "pickup.mid": pickup(),
   "waltz-3-4.mid": waltz(),
+  "ts-change.mid": tsChange(),
   "chords.mid": chords(),
 };
 

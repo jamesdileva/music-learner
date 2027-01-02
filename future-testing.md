@@ -23,9 +23,9 @@ Legend: `[AGENT]` = automatable in CI/tests · `[HUMAN]` = needs a person (ears,
 
 ## Sprint 2: Song Model
 
-- [AGENT] Every fixture yields expected note times (±1 ms), bar numbers, and hand assignments (extend `src-tauri/tests/fixtures.rs`).
+- [x] [AGENT] Every fixture yields expected note times (±1 ms), bar numbers, and hand assignments (extend `src-tauri/tests/fixtures.rs`).
 - [AGENT] Tempo-map correctness: song time derived from `AudioContext.currentTime`, not per-frame accumulation (injected-clock tests).
-- [AGENT] Malformed MIDI handling: truncated files, empty tracks, running-status messages, SysEx-heavy files — parser returns errors, never panics.
+- [x] [AGENT] Malformed MIDI handling: truncated files, empty tracks, running-status messages, SysEx-heavy files — parser returns errors, never panics.
 - [HUMAN] Load a real-world MIDI file (not one of our fixtures) and confirm bar slicing feels musically correct.
 - [HUMAN] Confirm each bundled starter song's source + license before Sprint 7 shipping.
 

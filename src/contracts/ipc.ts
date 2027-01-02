@@ -6,7 +6,7 @@
  * New commands get payload types here in a dedicated contract task.
  */
 
-import type { HandMode, PracticeMode, SpeedTier } from "./types";
+import type { HandMode, LessonFile, ParsedNote, PracticeMode, SpeedTier } from "./types";
 
 /** Event names emitted by the Rust core. */
 export const MidiEvent = {
@@ -91,6 +91,27 @@ export interface ImportSongInput {
   sourcePath: string;
   title?: string;
   composer?: string;
+}
+
+/** Result of `import_song`: the `.mid` was copied into app data and a
+ *  `lesson.json` sidecar written next to it (blueprint §3.3). Notes carry no
+ *  fingering yet; the frontend merges `FingerHint` records from the lesson. */
+export interface ImportSongResult {
+  /** Stable song id derived from the title or the source file name. */
+  songId: string;
+  /** Absolute path of the copied `.mid` inside app data. */
+  midiPath: string;
+  /** Absolute path of the generated `lesson.json` sidecar. */
+  lessonPath: string;
+  lesson: LessonFile;
+  notes: ParsedNote[];
+}
+
+/** Result of `load_lesson`: a stored `lesson.json` plus its parsed notes
+ *  (blueprint §3.3). Finger hints are merged by the frontend loader. */
+export interface LoadLessonResult {
+  lesson: LessonFile;
+  notes: ParsedNote[];
 }
 
 /** Input for `record_practice_session` (one finished attempt). */
