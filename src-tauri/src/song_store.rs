@@ -12,6 +12,8 @@
 //!   same song id overwrites the stored files.
 //! - Result notes carry no fingering; the frontend merges `FingerHint`
 //!   records from the lesson file.
+//! - `load_song`/`load_from` re-read a stored song: `lesson.json` plus the
+//!   `.mid` file it names, with the MIDI re-parsed into notes.
 
 use std::env;
 use std::fmt;
@@ -77,6 +79,13 @@ pub struct ImportedSong {
     pub notes: Vec<ParsedNote>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedLesson {
+    pub lesson: LessonFile,
+    pub notes: Vec<ParsedNote>,
+}
+
 pub fn import(
     source_path: &str,
     title: Option<&str>,
@@ -112,6 +121,22 @@ pub fn import_into(
         lesson_path,
         lesson,
         notes: song.notes.clone(),
+    })
+}
+
+pub fn load_song(song_id: &str) -> Result<LoadedLesson, ImportError> {
+    let root = app_data_songs_root()?;
+    load_from(&root.join(song_id))
+}
+
+pub fn load_from(song_dir: &Path) -> Result<LoadedLesson, ImportError> {
+    let lesson: LessonFile =
+        serde_json::from_str(&fs::read_to_string(song_dir.join(LESSON_FILE_NAME))?)?;
+    let midi = fs::read(song_dir.join(&lesson.midi_file))?;
+    let song = midi_parser::parse_song(&midi)?;
+    Ok(LoadedLesson {
+        lesson,
+        notes: song.notes,
     })
 }
 
@@ -251,5 +276,46 @@ mod tests {
     fn app_data_songs_root_points_at_keycraft() {
         let root = app_data_songs_root().expect("APPDATA");
         assert!(root.ends_with(Path::new(APP_DIR_NAME).join(SONGS_DIR_NAME)));
+    }
+
+    #[test]
+    fn load_returns_the_stored_lesson_and_reparsed_notes() {
+        let dir = temp_root();
+        let source = write_source(&dir, "Ts Change.mid");
+        let imported = import_into(&dir, &source, Some("Ts Change"), None).expect("import");
+        let loaded = load_from(&dir.join(&imported.song_id)).expect("load");
+        assert_eq!(loaded.lesson, imported.lesson);
+        assert_eq!(loaded.notes, imported.notes);
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn load_errors_when_the_song_dir_is_missing() {
+        let dir = temp_root();
+        let err = load_from(&dir.join("absent")).expect_err("io error");
+        assert!(matches!(err, ImportError::Io(_)));
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn load_errors_on_a_corrupt_lesson_file() {
+        let dir = temp_root();
+        let source = write_source(&dir, "Ts Change.mid");
+        let imported = import_into(&dir, &source, Some("Ts Change"), None).expect("import");
+        fs::write(&imported.lesson_path, "{ not json").expect("corrupt lesson");
+        let err = load_from(&dir.join(&imported.song_id)).expect_err("json error");
+        assert!(matches!(err, ImportError::Json(_)));
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn load_errors_when_the_midi_file_is_missing() {
+        let dir = temp_root();
+        let source = write_source(&dir, "Ts Change.mid");
+        let imported = import_into(&dir, &source, Some("Ts Change"), None).expect("import");
+        fs::remove_file(&imported.midi_path).expect("remove midi");
+        let err = load_from(&dir.join(&imported.song_id)).expect_err("io error");
+        assert!(matches!(err, ImportError::Io(_)));
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 }
