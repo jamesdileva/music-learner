@@ -1,4 +1,5 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+pub mod db;
 mod midi_io;
 pub mod midi_parser;
 pub mod song_store;
