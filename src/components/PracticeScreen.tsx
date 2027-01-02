@@ -1,11 +1,13 @@
 /**
- * PracticeScreen — one practice session view (blueprint §9, Sprint 3).
+ * PracticeScreen — one practice session view (blueprint §9, Sprints 3–4).
  *
  * Thin view over `PracticeHost`: the host owns transport/engine state and
  * this component renders the controls, highway and keyboard, forwards
  * pointer input and drives `host.tick()` once per animation frame. Every
  * rendered field arrives through the `snapshot` prop; song position is read
- * straight from the host per frame by the highway renderer.
+ * straight from the host per frame by the highway renderer. Blind mode
+ * swaps the highway for the metronome beat bar and hides key glows; Ghost
+ * mode's glows arrive through the snapshot only after a hesitation hint.
  */
 
 import { useEffect } from "react";
@@ -15,6 +17,7 @@ import type {
   PracticeSnapshot,
 } from "../practice/practiceHost";
 import type { TutorMode } from "../engine/tutorStateMachine";
+import { BeatBar } from "./BeatBar";
 import { FallingNoteHighway } from "./FallingNoteHighway";
 import { VirtualKeyboard } from "./VirtualKeyboard";
 import "./PracticeScreen.css";
@@ -39,6 +42,19 @@ const HAND_MODE_LABELS: Record<HandMode, string> = {
 
 function formatSeconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function completionMessage(snapshot: PracticeSnapshot): string {
+  const base = "Segment complete — press Restart to practise again.";
+  if (snapshot.mode === "BLIND" && snapshot.accuracy !== null) {
+    return `Segment complete — accuracy ${Math.round(
+      snapshot.accuracy * 100
+    )}%. ${base}`;
+  }
+  if (snapshot.mode === "GHOST") {
+    return `Segment complete — ${snapshot.assists} of ${snapshot.totalTargetGroups} note groups hinted. ${base}`;
+  }
+  return base;
 }
 
 function loopState(snapshot: PracticeSnapshot): string {
@@ -82,12 +98,14 @@ export function PracticeScreen({
   }, [host]);
 
   const isDemo = snapshot.mode === "DEMO";
+  const isBlind = snapshot.mode === "BLIND";
+  const showTargets = !isDemo && !isBlind;
   const playing = snapshot.transportState === "playing";
-  const targetPitches = isDemo
-    ? undefined
-    : new Set(snapshot.targets.map((target) => target.pitch));
+  const targetPitches = showTargets
+    ? new Set(snapshot.targets.map((target) => target.pitch))
+    : undefined;
   const fingerHints = new Map<number, 1 | 2 | 3 | 4 | 5>();
-  if (!isDemo) {
+  if (showTargets) {
     for (const target of snapshot.targets) {
       if (target.finger !== undefined) {
         fingerHints.set(target.pitch, target.finger);
@@ -131,6 +149,8 @@ export function PracticeScreen({
           >
             <option value="WAIT">Wait</option>
             <option value="DEMO">Demo</option>
+            <option value="GHOST">Ghost</option>
+            <option value="BLIND">Blind</option>
           </select>
         </label>
 
@@ -211,26 +231,46 @@ export function PracticeScreen({
         <span className="practice-wrong" aria-live="polite">
           Wrong notes: {snapshot.wrongPresses}
         </span>
+
+        {snapshot.mode === "GHOST" && (
+          <span className="practice-assists" aria-live="polite">
+            Assists: {snapshot.assists} / {snapshot.totalTargetGroups}
+          </span>
+        )}
+
+        {isBlind && (
+          <span className="practice-accuracy" aria-live="polite">
+            Accuracy: {Math.round((snapshot.accuracy ?? 0) * 100)}%
+          </span>
+        )}
       </div>
 
-      <FallingNoteHighway
-        notes={host.segmentNoteList}
-        getPositionMs={() => host.songTimeMs}
-        targetPitches={targetPitches}
-        pressed={pressed}
-      />
+      {isBlind ? (
+        <BeatBar
+          bars={host.barTimings}
+          beatsPerBar={host.beatsPerBar}
+          getPositionMs={() => host.songTimeMs}
+        />
+      ) : (
+        <FallingNoteHighway
+          notes={host.segmentNoteList}
+          getPositionMs={() => host.songTimeMs}
+          targetPitches={targetPitches}
+          pressed={pressed}
+        />
+      )}
 
       <VirtualKeyboard
         pressed={pressed}
         targets={targetPitches}
-        fingerHints={isDemo ? undefined : fingerHints}
+        fingerHints={showTargets ? fingerHints : undefined}
         onNoteOn={onNoteOn}
         onNoteOff={onNoteOff}
       />
 
       {snapshot.completed && (
         <p className="practice-completed" role="status">
-          Segment complete — press Restart to practise again.
+          {completionMessage(snapshot)}
         </p>
       )}
     </section>

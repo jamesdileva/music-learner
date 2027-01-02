@@ -1,0 +1,88 @@
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #d4d8e0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.settings-panel h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.settings-field > span {
+  font-size: 13px;
+  color: #444;
+}
+
+.settings-field select,
+.settings-field input[type="number"] {
+  padding: 6px 8px;
+  max-width: 320px;
+}
+
+.settings-volume {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 320px;
+}
+
+.settings-volume span {
+  font-size: 13px;
+  color: #444;
+}
+
+.settings-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #777;
+}
+
+.settings-error {
+  margin: 0;
+  font-size: 13px;
+  color: #b3261e;
+}
+
+.settings-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.settings-actions button {
+  padding: 6px 14px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .settings-panel {
+    border-color: #4a5160;
+    background: #383838;
+  }
+
+  .settings-field > span,
+  .settings-volume span {
+    color: #ccc;
+  }
+
+  .settings-hint {
+    color: #999;
+  }
+
+  .settings-error {
+    color: #f2b8b5;
+  }
+}

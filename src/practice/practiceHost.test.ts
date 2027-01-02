@@ -4,8 +4,9 @@
  * The host is pure with injected clocks: a fake clock plus scripted input
  * drives the whole session. Covers segment range derivation, wait-mode
  * completion, wrong presses, demo auto-play, hand isolation with
- * accompaniment, A-B mark capture and wrap, segment switching, and
- * snapshot de-duplication.
+ * accompaniment, A-B mark capture and wrap, segment switching, ghost
+ * hesitation snapshots, blind accuracy snapshots and the blind-only
+ * metronome, and snapshot de-duplication.
  */
 
 import { describe, expect, it } from "vitest";
@@ -16,6 +17,7 @@ import type {
   LessonSegment,
   ParsedNote,
 } from "../contracts";
+import type { BeatInfo } from "../engine/metronome";
 import {
   PracticeHost,
   segmentNotes,
@@ -111,6 +113,7 @@ const LESSON: LessonFile = {
 interface Recorder {
   autoOn: ParsedNote[];
   autoOff: ParsedNote[];
+  beats: BeatInfo[];
 }
 
 interface HostHarness {
@@ -122,7 +125,7 @@ interface HostHarness {
 
 function hostHarness(audioOffsetMs?: number): HostHarness {
   const clock = new FakeClock();
-  const rec: Recorder = { autoOn: [], autoOff: [] };
+  const rec: Recorder = { autoOn: [], autoOff: [], beats: [] };
   const snapshots: PracticeSnapshot[] = [];
   const host = new PracticeHost({
     audioTimeMs: clock.audioTimeMs,
@@ -137,6 +140,9 @@ function hostHarness(audioOffsetMs?: number): HostHarness {
       rec.autoOff.push(parsed);
     },
     ...(audioOffsetMs === undefined ? {} : { audioOffsetMs }),
+    onBeat: (beat) => {
+      rec.beats.push(beat);
+    },
     onSnapshot: (snapshot) => {
       snapshots.push(snapshot);
     },
@@ -180,6 +186,10 @@ describe("PracticeHost", () => {
     expect(snapshot.wrongPresses).toBe(0);
     expect(snapshot.loop).toBeNull();
     expect(snapshot.targets).toEqual([{ pitch: 60, finger: 3 }]);
+    expect(snapshot.assists).toBe(0);
+    expect(snapshot.totalTargetGroups).toBe(3);
+    expect(snapshot.accuracy).toBeNull();
+    expect(snapshot.missedPitches).toEqual([]);
     expect(host.songTimeMs).toBe(0);
     expect(pitches(host.segmentNoteList)).toEqual([60, 62, 48]);
   });
@@ -348,5 +358,141 @@ describe("PracticeHost", () => {
     host.setSpeed(0.75);
     expect(snapshots).toHaveLength(3);
     expect(snapshots[2].playbackSpeed).toBe(0.75);
+  });
+});
+
+describe("PracticeHost: ghost mode", () => {
+  it("reveals targets only after hesitation and counts the assist", () => {
+    const { clock, host } = hostHarness();
+    host.setMode("GHOST");
+    host.play();
+    host.tick();
+    expect(host.snapshot().targets).toEqual([]);
+    expect(host.snapshot().assists).toBe(0);
+    clock.advance(1500);
+    host.tick();
+    const hinted = host.snapshot();
+    expect(hinted.targets).toEqual([{ pitch: 60, finger: 3 }]);
+    expect(hinted.assists).toBe(1);
+    expect(hinted.totalTargetGroups).toBe(3);
+    host.noteOn(60, clock.wallMs);
+    expect(host.snapshot().targets).toEqual([]);
+  });
+});
+
+describe("PracticeHost: blind mode", () => {
+  it("exposes accuracy, missed pitches and the metronome feed", () => {
+    const { clock, rec, host } = hostHarness();
+    host.setMode("BLIND");
+    const fresh = host.snapshot();
+    expect(fresh.accuracy).toBeCloseTo(0);
+    expect(fresh.missedPitches).toEqual([60, 62, 48]);
+    expect(fresh.assists).toBe(0);
+    expect(fresh.totalTargetGroups).toBe(3);
+
+    host.play();
+    host.tick();
+    expect(rec.beats).toHaveLength(1);
+    host.noteOn(60, clock.wallMs);
+    const after = host.snapshot();
+    expect(after.accuracy).toBeCloseTo(1 / 3);
+    expect(after.missedPitches).toEqual([62, 48]);
+
+    host.setMode("GHOST");
+    const ghost = host.snapshot();
+    expect(ghost.accuracy).toBeNull();
+    expect(ghost.missedPitches).toEqual([]);
+    expect(ghost.assists).toBe(0);
+  });
+
+  it("applies live latency calibration to input timestamps", () => {
+    const { clock, host } = hostHarness();
+    host.setMode("BLIND");
+    host.play();
+    host.tick();
+
+    // A 200 ms positive calibration shifts the press 200 ms earlier in song
+    // time: outside the ±150 ms window of the downbeat note, so it counts
+    // as an extra press instead of a hit.
+    host.setAudioOffsetMs(200);
+    host.noteOn(60, clock.wallMs);
+    const shifted = host.snapshot();
+    expect(shifted.accuracy).toBeCloseTo(0);
+    expect(shifted.missedPitches).toEqual([60, 62, 48]);
+
+    // Back to zero: the same press position hits the note again. The extra
+    // press from the shifted attempt stays in the accuracy denominator.
+    host.setAudioOffsetMs(0);
+    host.noteOn(60, clock.wallMs);
+    const restored = host.snapshot();
+    expect(restored.accuracy).toBeCloseTo(1 / 4);
+    expect(restored.missedPitches).toEqual([62, 48]);
+  });
+
+  it("fires beats only while playing and only in blind mode", () => {
+    const { clock, rec, host } = hostHarness();
+    host.play();
+    clock.advance(600);
+    host.tick();
+    expect(rec.beats).toHaveLength(0); // wait mode: no metronome.
+
+    host.setMode("BLIND");
+    host.play();
+    host.tick();
+    expect(rec.beats).toHaveLength(1);
+    expect(rec.beats[0]).toMatchObject({
+      barNumber: 1,
+      beatInBar: 0,
+      downbeat: true,
+    });
+
+    clock.advance(260);
+    host.tick();
+    expect(rec.beats.map((beat) => [beat.barNumber, beat.beatInBar])).toEqual([
+      [1, 0],
+      [1, 1],
+    ]);
+
+    // Paused: the frozen position fires nothing; resuming continues from it.
+    host.pause();
+    clock.advance(1000);
+    host.tick();
+    expect(rec.beats).toHaveLength(2);
+    host.play();
+    clock.advance(240);
+    host.tick();
+    expect(rec.beats).toHaveLength(3);
+    expect(rec.beats[2]).toMatchObject({ barNumber: 1, beatInBar: 2 });
+  });
+
+  it("re-anchors the metronome on stop and loop wraps", () => {
+    const { clock, rec, host } = hostHarness();
+    host.setMode("BLIND");
+    host.play();
+    clock.advance(600);
+    host.tick();
+    expect(rec.beats).toHaveLength(3); // beats at 0, 250, 500.
+
+    // Stop and replay from the top: the downbeat fires again, old beats do not.
+    host.stop();
+    host.play();
+    host.tick();
+    expect(rec.beats).toHaveLength(4);
+    expect(rec.beats[3]).toMatchObject({ barNumber: 1, beatInBar: 0 });
+
+    // Loop wrap: the beat at the wrap point fires again exactly once.
+    host.markLoopPoint("A");
+    host.tick();
+    clock.advance(600);
+    host.tick(); // beats at 250, 500 fire
+    host.markLoopPoint("B"); // loop 0..600 applied mid-playback
+    clock.advance(100);
+    host.tick(); // wraps to 0: the downbeat re-fires
+    expect(rec.beats).toHaveLength(7);
+    expect(rec.beats[6]).toMatchObject({
+      barNumber: 1,
+      beatInBar: 0,
+      downbeat: true,
+    });
   });
 });

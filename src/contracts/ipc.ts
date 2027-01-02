@@ -63,6 +63,8 @@ export const Command = {
   saveLesson: "save_lesson",
   getProfile: "get_profile",
   recordPracticeSession: "record_practice_session",
+  getSettings: "get_settings",
+  setSettings: "set_settings",
 } as const;
 
 export type CommandName = (typeof Command)[keyof typeof Command];
@@ -94,6 +96,24 @@ export interface SongSummary {
   suggestedLevel: number;
   /** 0..1 across all segments. */
   completion: number;
+  bestTier: SpeedTier;
+}
+
+/** Result row of `get_profile` (blueprint §4): the singleton profile plus
+ *  aggregates over all stored practice sessions. Feeds the Sprint 5
+ *  dashboard; the core owns every value. */
+export interface UserProfile {
+  xp: number;
+  level: number;
+  dailyStreak: number;
+  /** `YYYY-MM-DD` of the last recorded session; null when never practised. */
+  lastPracticeDate: string | null;
+  /** Latency calibration in ms (blueprint §3.0). */
+  audioOffsetMs: number;
+  skillLevel: number;
+  totalSessions: number;
+  totalPasses: number;
+  totalXpAwarded: number;
   bestTier: SpeedTier;
 }
 
@@ -146,4 +166,24 @@ export interface PracticeSessionInput {
   xpAwarded: number;
   /** Missed pitches for the error heatmap. */
   missedPitches?: number[];
+}
+
+/** App settings (blueprint §5, §9 Sprint 4): persisted across launches by
+ *  the Rust core — `midiDeviceId` and the volumes live in the `settings`
+ *  key/value table, `audioOffsetMs` in `user_profile`. Defaults and
+ *  validation are owned by the core; `set_settings` sends the full object
+ *  and answers with the stored result. */
+export interface AppSettings {
+  /** Selected MIDI input port id from `list_midi_ports`; absent or null
+   *  listens to every port (virtual QWERTY input always passes). */
+  midiDeviceId?: string | null;
+  /** Latency calibration in ms (blueprint §3.0); positive = player input
+   *  registers late, so song time is shifted forward to compensate. */
+  audioOffsetMs: number;
+  /** Player piano channel volume, 0..1. */
+  volumePiano: number;
+  /** Metronome click volume, 0..1 (Blind mode, blueprint §3.1). */
+  volumeMetronome: number;
+  /** Backing-hand auto-note channel volume, 0..1. */
+  volumeBacking: number;
 }

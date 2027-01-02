@@ -32,7 +32,9 @@
 }
 
 .practice-loop-state,
-.practice-wrong {
+.practice-wrong,
+.practice-assists,
+.practice-accuracy {
   font-size: 12px;
   color: #666;
 }
@@ -48,7 +50,9 @@
 
 @media (prefers-color-scheme: dark) {
   .practice-loop-state,
-  .practice-wrong {
+  .practice-wrong,
+  .practice-assists,
+  .practice-accuracy {
     color: #999;
   }
 
