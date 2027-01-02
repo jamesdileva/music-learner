@@ -20,7 +20,7 @@ use std::fs;
 use std::path::Path;
 
 use rusqlite::{Connection, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::DbError;
 use crate::midi_parser::LessonFile;
@@ -257,6 +257,84 @@ fn record_session_inner(
         params![new_xp, new_level, new_streak, today],
     )?;
     Ok(())
+}
+
+/// Result row of `get_profile` (contracts `UserProfile`): the singleton
+/// profile plus aggregates over all stored practice sessions.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfile {
+    pub xp: i64,
+    pub level: i64,
+    pub daily_streak: i64,
+    pub last_practice_date: Option<String>,
+    pub audio_offset_ms: i64,
+    pub skill_level: i64,
+    pub total_sessions: i64,
+    pub total_passes: i64,
+    pub total_xp_awarded: i64,
+    pub best_tier: SpeedTier,
+}
+
+/// Reads the profile row and aggregates the session/segment tables. The
+/// best tier is the highest `segment_progress.best_speed_tier` across the
+/// whole library (blueprint §4).
+pub fn get_profile(conn: &Connection) -> Result<UserProfile, DbError> {
+    let (
+        xp,
+        level,
+        daily_streak,
+        last_practice_date,
+        audio_offset_ms,
+        skill_level,
+    ): (i64, i64, i64, Option<String>, i64, i64) = conn.query_row(
+        "SELECT xp, level, daily_streak, last_practice_date, audio_offset_ms, skill_level
+         FROM user_profile WHERE id = 1",
+        [],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        },
+    )?;
+    let (total_sessions, total_passes, total_xp_awarded): (i64, i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(passed), 0), COALESCE(SUM(xp_awarded), 0)
+         FROM practice_sessions",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let mut stmt = conn.prepare("SELECT best_speed_tier FROM segment_progress")?;
+    let tiers = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    let mut best = "NONE".to_string();
+    for tier in tiers {
+        let tier = tier?;
+        if tier_rank(&tier) > tier_rank(&best) {
+            best = tier;
+        }
+    }
+    let best_tier = match best.as_str() {
+        "BRONZE" => SpeedTier::Bronze,
+        "SILVER" => SpeedTier::Silver,
+        "GOLD" => SpeedTier::Gold,
+        _ => SpeedTier::None,
+    };
+    Ok(UserProfile {
+        xp,
+        level,
+        daily_streak,
+        last_practice_date,
+        audio_offset_ms,
+        skill_level,
+        total_sessions,
+        total_passes,
+        total_xp_awarded,
+        best_tier,
+    })
 }
 
 /// Upserts a `songs` row for every stored lesson under `songs_root`.
@@ -504,6 +582,59 @@ mod tests {
         assert_eq!(tier_for_speed(100, "WAIT", true), "NONE");
         assert_eq!(tier_for_speed(100, "DEMO", true), "NONE");
         assert_eq!(tier_for_speed(100, "GHOST", false), "NONE");
+    }
+
+    #[test]
+    fn get_profile_returns_defaults_on_a_fresh_database() {
+        let dir = temp_dir();
+        let conn = open_temp_db(&dir);
+        let profile = get_profile(&conn).expect("profile");
+        assert_eq!(profile.xp, 0);
+        assert_eq!(profile.level, 1);
+        assert_eq!(profile.daily_streak, 0);
+        assert_eq!(profile.last_practice_date, None);
+        assert_eq!(profile.audio_offset_ms, 0);
+        assert_eq!(profile.skill_level, 1);
+        assert_eq!(profile.total_sessions, 0);
+        assert_eq!(profile.total_passes, 0);
+        assert_eq!(profile.total_xp_awarded, 0);
+        assert_eq!(profile.best_tier, SpeedTier::None);
+        drop(conn);
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn get_profile_aggregates_recorded_sessions() {
+        let dir = temp_dir();
+        let conn = open_temp_db(&dir);
+        insert_song(&conn, "s1");
+        record_session(
+            &conn,
+            &session_input("s1", "seg-01", "GHOST", 100, true, 0, 600),
+        )
+        .expect("gold pass");
+        record_session(
+            &conn,
+            &session_input("s1", "seg-02", "BLIND", 80, true, 1, 150),
+        )
+        .expect("silver pass");
+        // A failed pass counts in the totals but earns no tier and no XP.
+        record_session(
+            &conn,
+            &session_input("s1", "seg-03", "WAIT", 100, false, 2, 0),
+        )
+        .expect("failed pass");
+        let profile = get_profile(&conn).expect("profile");
+        assert_eq!(profile.total_sessions, 3);
+        assert_eq!(profile.total_passes, 2);
+        assert_eq!(profile.total_xp_awarded, 750);
+        assert_eq!(profile.xp, 750);
+        assert_eq!(profile.level, level_for_xp(750));
+        assert_eq!(profile.daily_streak, 1);
+        assert!(profile.last_practice_date.is_some());
+        assert_eq!(profile.best_tier, SpeedTier::Gold);
+        drop(conn);
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]

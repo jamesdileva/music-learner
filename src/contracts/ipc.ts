@@ -99,6 +99,24 @@ export interface SongSummary {
   bestTier: SpeedTier;
 }
 
+/** Result row of `get_profile` (blueprint §4): the singleton profile plus
+ *  aggregates over all stored practice sessions. Feeds the Sprint 5
+ *  dashboard; the core owns every value. */
+export interface UserProfile {
+  xp: number;
+  level: number;
+  dailyStreak: number;
+  /** `YYYY-MM-DD` of the last recorded session; null when never practised. */
+  lastPracticeDate: string | null;
+  /** Latency calibration in ms (blueprint §3.0). */
+  audioOffsetMs: number;
+  skillLevel: number;
+  totalSessions: number;
+  totalPasses: number;
+  totalXpAwarded: number;
+  bestTier: SpeedTier;
+}
+
 /** Input for `import_song`: a dropped/selected `.mid` file. */
 export interface ImportSongInput {
   /** Absolute path or bytes of the source `.mid`. */

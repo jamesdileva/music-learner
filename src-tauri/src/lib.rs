@@ -61,6 +61,12 @@ fn load_lesson(song_id: String) -> Result<song_store::LoadedLesson, String> {
 }
 
 #[tauri::command]
+fn get_profile() -> Result<progress::UserProfile, String> {
+    let conn = db::open_app_data().map_err(|err| err.to_string())?;
+    progress::get_profile(&conn).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 fn get_settings() -> Result<settings::AppSettings, String> {
     let conn = db::open_app_data().map_err(|err| err.to_string())?;
     settings::get_settings(&conn).map_err(|err| err.to_string())
@@ -141,6 +147,7 @@ pub fn run() {
             import_song,
             load_lesson,
             record_practice_session,
+            get_profile,
             get_settings,
             set_settings
         ])
