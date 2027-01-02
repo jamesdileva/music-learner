@@ -35,6 +35,7 @@ import {
   type TargetKey,
   type TutorMode,
 } from "../engine/tutorStateMachine";
+import { Metronome, type BeatInfo } from "../engine/metronome";
 
 export interface PracticeSnapshot {
   segmentId: string;
@@ -49,8 +50,18 @@ export interface PracticeSnapshot {
   loop: LoopRange | null;
   /** A/B marks captured by `markLoopPoint` but not yet applied. */
   loopPending: { a: number | null; b: number | null };
-  /** Uncleared wait-mode targets at the current position (empty in Demo). */
+  /** Uncleared wait/ghost targets at the current position; Ghost reveals a
+   *  group only after its hesitation hint fired. Empty in Demo and Blind. */
   targets: TargetKey[];
+  /** Ghost: note groups that received a hesitation hint (max one per
+   *  group); zero outside Ghost. */
+  assists: number;
+  /** Total note groups of the segment (Ghost pass-rule denominator). */
+  totalTargetGroups: number;
+  /** Blind: timing accuracy in 0..1 (±150 ms hit rule); null outside Blind. */
+  accuracy: number | null;
+  /** Blind: pitches of the unmatched target notes (error-heatmap input). */
+  missedPitches: number[];
 }
 
 export interface PracticeHostOptions {
@@ -67,6 +78,9 @@ export interface PracticeHostOptions {
   autoNoteOff: (note: ParsedNote) => void;
   /** Latency calibration; positive = player input registers late. */
   audioOffsetMs?: number;
+  /** Blind mode: the metronome crossed a beat; the app turns it into a
+   *  click. Fires only while the transport is playing. */
+  onBeat?: (beat: BeatInfo) => void;
   /** Fires whenever any rendered field changes. */
   onSnapshot?: (snapshot: PracticeSnapshot) => void;
 }
@@ -111,6 +125,9 @@ export class PracticeHost {
     b: null,
   };
   private lastSnapshot: PracticeSnapshot | null = null;
+  private metronome: Metronome | null = null;
+  private lastLoopCount = 0;
+  private lastPositionMs = 0;
 
   constructor(opts: PracticeHostOptions) {
     this.opts = opts;
@@ -125,6 +142,9 @@ export class PracticeHost {
       audioOffsetMs: opts.audioOffsetMs,
     });
     this.engine = this.createEngine();
+    this.metronome = this.createMetronome();
+    this.lastLoopCount = this.transport.loops;
+    this.lastPositionMs = this.transport.songTimeMs;
   }
 
   get segments(): readonly LessonSegment[] {
@@ -149,10 +169,35 @@ export class PracticeHost {
     return segmentNotes(this.opts.notes, this.segment);
   }
 
+  /** Bar lines of the lesson; the beat bar derives beats from these. */
+  get barTimings(): readonly BarTiming[] {
+    return this.opts.bars;
+  }
+
+  /** Beats per bar of the lesson (time-signature numerator). */
+  get beatsPerBar(): number {
+    return this.opts.lesson.timeSignature[0];
+  }
+
   /** Once per animation frame: engine tick (which ticks the transport),
-   *  then publish if anything rendered changed. */
+   *  metronome tick (Blind), then publish if anything rendered changed. */
   tick(): void {
     this.engine.tick();
+    const position = this.transport.songTimeMs;
+    // A loop wrap or a backward jump (stop, play from end) re-anchors the
+    // metronome so old beats never replay; forwards playback just ticks.
+    if (
+      this.metronome !== null &&
+      (position < this.lastPositionMs ||
+        this.transport.loops !== this.lastLoopCount)
+    ) {
+      this.metronome.reset(position);
+    }
+    this.lastPositionMs = position;
+    this.lastLoopCount = this.transport.loops;
+    if (this.transport.transportState === "playing") {
+      this.metronome?.tick(position);
+    }
     this.publish();
   }
 
@@ -168,6 +213,9 @@ export class PracticeHost {
 
   stop(): void {
     this.transport.stop();
+    this.lastLoopCount = this.transport.loops;
+    this.lastPositionMs = this.transport.songTimeMs;
+    this.metronome?.reset(this.transport.songTimeMs);
     this.publish();
   }
 
@@ -178,6 +226,9 @@ export class PracticeHost {
     this.engine.reset();
     this.wrongPresses = 0;
     this.loopPending = { a: null, b: null };
+    this.lastLoopCount = this.transport.loops;
+    this.lastPositionMs = this.transport.songTimeMs;
+    this.metronome?.reset(this.transport.songTimeMs);
     this.publish();
   }
 
@@ -262,6 +313,10 @@ export class PracticeHost {
       loop: this.transport.activeLoop,
       loopPending: { ...this.loopPending },
       targets: this.engine.activeTargets,
+      assists: this.engine.assists,
+      totalTargetGroups: this.engine.totalTargetGroups,
+      accuracy: this.engine.accuracy,
+      missedPitches: this.engine.missedPitches,
     };
   }
 
@@ -273,6 +328,7 @@ export class PracticeHost {
       handMode: this.handMode,
       accompaniment: this.accompaniment,
       eventSongTime: (atMs: number) => this.transport.eventSongTimeMs(atMs),
+      wallTimeMs: this.opts.wallTimeMs,
       onAutoNoteOn: this.opts.autoNoteOn,
       onAutoNoteOff: this.opts.autoNoteOff,
       onWrongPress: () => {
@@ -281,11 +337,25 @@ export class PracticeHost {
     });
   }
 
+  private createMetronome(): Metronome | null {
+    if (this.mode !== "BLIND") return null;
+    const metronome = new Metronome({
+      bars: this.opts.bars,
+      beatsPerBar: this.opts.lesson.timeSignature[0],
+      onBeat: (beat) => this.opts.onBeat?.(beat),
+    });
+    metronome.reset(this.transport.songTimeMs);
+    return metronome;
+  }
+
   private rebuild(): void {
     this.transport.stop();
     this.engine = this.createEngine();
+    this.metronome = this.createMetronome();
     this.wrongPresses = 0;
     this.loopPending = { a: null, b: null };
+    this.lastLoopCount = this.transport.loops;
+    this.lastPositionMs = this.transport.songTimeMs;
     this.publish();
   }
 
@@ -320,7 +390,11 @@ function snapshotsEqual(a: PracticeSnapshot, b: PracticeSnapshot): boolean {
     loopRangesEqual(a.loop, b.loop) &&
     a.loopPending.a === b.loopPending.a &&
     a.loopPending.b === b.loopPending.b &&
-    targetsEqual(a.targets, b.targets)
+    targetsEqual(a.targets, b.targets) &&
+    a.assists === b.assists &&
+    a.totalTargetGroups === b.totalTargetGroups &&
+    a.accuracy === b.accuracy &&
+    pitchesEqual(a.missedPitches, b.missedPitches)
   );
 }
 
@@ -335,4 +409,9 @@ function targetsEqual(a: readonly TargetKey[], b: readonly TargetKey[]): boolean
     (target, index) =>
       target.pitch === b[index].pitch && target.finger === b[index].finger
   );
+}
+
+function pitchesEqual(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((pitch, index) => pitch === b[index]);
 }

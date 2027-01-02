@@ -1,0 +1,45 @@
+.beat-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.beat-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #c9ced8;
+}
+
+.beat-dot-downbeat {
+  width: 12px;
+  height: 12px;
+  background: #8b93a3;
+}
+
+.beat-dot-active {
+  background: #4f7fe0;
+}
+
+.beat-dot-downbeat.beat-dot-active {
+  background: #ffd166;
+}
+
+@media (prefers-color-scheme: dark) {
+  .beat-dot {
+    background: #4a5160;
+  }
+
+  .beat-dot-downbeat {
+    background: #77808f;
+  }
+
+  .beat-dot-active {
+    background: #7fa8ff;
+  }
+
+  .beat-dot-downbeat.beat-dot-active {
+    background: #ffd166;
+  }
+}

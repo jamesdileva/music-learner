@@ -1,10 +1,11 @@
 /**
- * Tutor state machine (blueprint §3.1, §3.2, §9 Sprint 3).
+ * Tutor state machine (blueprint §3.1, §3.2, §9 Sprints 3–4).
  *
- * Drives Demo and Wait practice from the transport's audio clock. Pure:
- * no DOM, no audio — the host wires the callbacks to synth/keyboard/UI and
- * injects the input-time conversion (`transport.eventSongTimeMs`). Ghost,
- * Blind and Arcade (sprints 4/5) build on the same primitives.
+ * Drives Demo, Wait, Ghost and Blind practice from the transport's audio
+ * clock. Pure: no DOM, no audio — the host wires the callbacks to
+ * synth/keyboard/UI and injects the input-time conversion
+ * (`transport.eventSongTimeMs`). Arcade (Sprint 5) builds on the same
+ * primitives.
  *
  * Wait mode freezes the transport at the earliest uncleared target group's
  * onset (`holdAt`), exposes the group's pitches and finger hints through
@@ -14,23 +15,36 @@
  * position at or past its onset), so re-pressing after the strike line is
  * always required.
  *
+ * Ghost mode adds hesitation hints on top of Wait: key glows stay hidden
+ * until 1500 ms pass at the strike line without the group clearing, or a
+ * wrong key is pressed — then the group's targets light up and the assist
+ * count rises (max one assist per group).
+ *
+ * Blind mode plays through at constant tempo with no holds, no falling
+ * notes and no glows (the UI shows a metronome beat bar instead). Every
+ * press is scored against the nearest unmatched target note of the same
+ * pitch within ±150 ms; unmatched presses are extra presses. The segment
+ * completes when playback ends; accuracy is
+ * `hits / (total notes + extra presses)`.
+ *
  * Demo mode auto-triggers every note of the segment at its song-time onset
  * (speed is applied by the transport alone) and completes when playback
- * ends. Hand isolation applies to Wait mode: inactive-hand notes become
- * accompaniment (`"auto"`) or fall silent (`"muted"`).
+ * ends. Hand isolation applies to Wait, Ghost and Blind: inactive-hand
+ * notes become accompaniment (`"auto"`) or fall silent (`"muted"`).
  *
  * A-B loops are detected by polling the transport's loop count; a wrap
- * releases sounding auto notes and resets cleared state, press records and
- * completion for everything inside the loop region, so no state leaks
- * across passes. Groups before the loop stay cleared; held keys stay held
- * (physical truth) but must be re-pressed to satisfy a re-activated group.
+ * releases sounding auto notes and resets cleared state, press records,
+ * Ghost hints and Blind hit records for everything inside the loop region,
+ * so no state leaks across passes. Groups before the loop stay cleared;
+ * held keys stay held (physical truth) but must be re-pressed to satisfy a
+ * re-activated group.
  */
 
 import type { Hand, HandMode, ParsedNote, PracticeMode } from "../contracts";
 import type { Transport } from "./transport";
 import { buildNoteGroups, isGroupCleared, type NoteGroup } from "./scoring";
 
-/** What the host does with inactive-hand notes in Wait mode. */
+/** What the host does with inactive-hand notes in Wait/Ghost/Blind. */
 export type AccompanimentMode = "auto" | "muted";
 
 /** A target the UI should highlight: pitch plus optional finger hint. */
@@ -39,30 +53,43 @@ export interface TargetKey {
   finger?: 1 | 2 | 3 | 4 | 5;
 }
 
-/** The modes implemented in Sprint 3; Ghost/Blind/Arcade land in 4/5. */
-export type TutorMode = Extract<PracticeMode, "DEMO" | "WAIT">;
+/** Ghost: hesitation at the strike line after which targets light up
+ *  (blueprint §3.1). */
+export const HINT_TRIGGER_MS = 1500;
+
+/** Blind: a press within this window of a note's onset is a hit
+ *  (blueprint §3.1, §3.0). */
+export const BLIND_HIT_WINDOW_MS = 150;
+
+/** The implemented modes; Arcade lands in Sprint 5. */
+export type TutorMode = Extract<PracticeMode, "DEMO" | "WAIT" | "GHOST" | "BLIND">;
 
 export interface TutorEngineOptions {
   transport: Transport;
   /** Notes of the practice segment, at 100% tempo (host filters by bars). */
   notes: ParsedNote[];
   mode: TutorMode;
-  /** Wait-mode hand isolation; Demo always demonstrates all notes. */
+  /** Hand isolation; Demo always demonstrates all notes. */
   handMode?: HandMode;
-  /** Inactive-hand behaviour in Wait mode; defaults to `"auto"`. */
+  /** Inactive-hand behaviour in Wait/Ghost/Blind; defaults to `"auto"`. */
   accompaniment?: AccompanimentMode;
   /** Converts input `atMs` (epoch ms) to song time; pass through
    *  `transport.eventSongTimeMs`. */
   eventSongTime: (atMs: number) => number;
-  /** An auto-played note (demo demonstration / wait accompaniment) starts. */
+  /** Wall-clock ms (epoch base) measuring Ghost hesitation at the strike
+   *  line; defaults to `Date.now`. */
+  wallTimeMs?: () => number;
+  /** An auto-played note (demo demonstration / accompaniment) starts. */
   onAutoNoteOn?: (note: ParsedNote) => void;
   /** An auto-played note reaches the end of its duration. */
   onAutoNoteOff?: (note: ParsedNote) => void;
-  /** Wait mode: a target group at the strike line was fully played. */
+  /** Wait/Ghost: a target group at the strike line was fully played. */
   onGroupCleared?: (group: NoteGroup) => void;
-  /** Wait mode: a press matched no target group, active or upcoming. */
+  /** Wait/Ghost: a press matched no target group, active or upcoming.
+   *  Blind: a press matched no note within the hit window. */
   onWrongPress?: (pitch: number) => void;
-  /** Wait: all target groups cleared. Demo: segment playback reached its end. */
+  /** Wait/Ghost: all target groups cleared. Demo/Blind: segment playback
+   *  reached its end. */
   onCompleted?: () => void;
 }
 
@@ -81,6 +108,7 @@ export class TutorEngine {
   private readonly transport: Transport;
   private readonly mode: TutorMode;
   private readonly eventSongTime: (atMs: number) => number;
+  private readonly wallTimeMs: () => number;
   private readonly onAutoNoteOn?: (note: ParsedNote) => void;
   private readonly onAutoNoteOff?: (note: ParsedNote) => void;
   private readonly onGroupCleared?: (group: NoteGroup) => void;
@@ -88,6 +116,7 @@ export class TutorEngine {
   private readonly onCompleted?: () => void;
   private readonly groups: NoteGroup[];
   private readonly targetGroupIds: Set<number>;
+  private readonly targetNotes: ParsedNote[];
   private readonly autoNotes: ParsedNote[];
   private readonly autoNoteById: Map<string, ParsedNote>;
   private readonly triggered = new Set<string>();
@@ -95,6 +124,11 @@ export class TutorEngine {
   private readonly held = new Set<number>();
   private readonly groupPresses = new Map<number, Map<number, number>>();
   private readonly cleared = new Set<number>();
+  private readonly hintedGroups = new Set<number>();
+  private readonly hitNoteIds = new Set<string>();
+  private hintAnchorGroupId: number | null = null;
+  private hintAnchorWallMs = 0;
+  private extraPresses = 0;
   private lastLoopCount: number;
   private completed = false;
 
@@ -102,6 +136,7 @@ export class TutorEngine {
     this.transport = opts.transport;
     this.mode = opts.mode;
     this.eventSongTime = opts.eventSongTime;
+    this.wallTimeMs = opts.wallTimeMs ?? (() => Date.now());
     this.onAutoNoteOn = opts.onAutoNoteOn;
     this.onAutoNoteOff = opts.onAutoNoteOff;
     this.onGroupCleared = opts.onGroupCleared;
@@ -118,6 +153,9 @@ export class TutorEngine {
         .filter((group) => activeHands.includes(group.hand))
         .map((group) => group.id)
     );
+    this.targetNotes = opts.notes.filter((note) =>
+      activeHands.includes(note.hand)
+    );
 
     if (this.mode === "DEMO") {
       this.autoNotes = [...opts.notes];
@@ -131,7 +169,8 @@ export class TutorEngine {
     this.autoNoteById = new Map(this.autoNotes.map((note) => [note.id, note]));
   }
 
-  /** True once the segment completed (Wait: all targets cleared; Demo: ended). */
+  /** True once the segment completed (Wait/Ghost: all targets cleared;
+   *  Demo/Blind: playback reached its end). */
   get isCompleted(): boolean {
     return this.completed;
   }
@@ -139,13 +178,16 @@ export class TutorEngine {
   /**
    * Pitches and finger hints the UI should highlight: the uncleared target
    * groups active at the current song position, deduplicated by pitch.
-   * Demo mode highlights nothing (the glow follows the auto-note events).
+   * Demo highlights nothing (the glow follows the auto-note events); Ghost
+   * reveals a group only after its hesitation hint fired; Blind highlights
+   * nothing (no falling notes, no key glows).
    */
   get activeTargets(): TargetKey[] {
-    if (this.mode !== "WAIT") return [];
+    if (this.mode !== "WAIT" && this.mode !== "GHOST") return [];
     const position = this.transport.songTimeMs;
     const seen = new Map<number, TargetKey>();
     for (const group of this.activeTargetGroups(position)) {
+      if (this.mode === "GHOST" && !this.hintedGroups.has(group.id)) continue;
       for (const note of group.notes) {
         if (!seen.has(note.pitch)) {
           seen.set(note.pitch, { pitch: note.pitch, finger: note.finger });
@@ -153,6 +195,35 @@ export class TutorEngine {
       }
     }
     return [...seen.values()].sort((a, b) => a.pitch - b.pitch);
+  }
+
+  /** Ghost: note groups that received a hesitation hint (max one per
+   *  group); the input to the Ghost pass rule. */
+  get assists(): number {
+    return this.mode === "GHOST" ? this.hintedGroups.size : 0;
+  }
+
+  /** Total note groups the segment asks the player to clear. */
+  get totalTargetGroups(): number {
+    return this.targetGroupIds.size;
+  }
+
+  /** Blind: hit ratio in 0..1 — notes hit within ±150 ms over
+   *  (total notes + extra presses); null when there is nothing to measure. */
+  get accuracy(): number | null {
+    if (this.mode !== "BLIND") return null;
+    const denominator = this.targetNotes.length + this.extraPresses;
+    if (denominator === 0) return null;
+    return this.hitNoteIds.size / denominator;
+  }
+
+  /** Blind: pitches of the unmatched target notes, in song order (the
+   *  input to the error heatmap). */
+  get missedPitches(): number[] {
+    if (this.mode !== "BLIND") return [];
+    return this.targetNotes
+      .filter((note) => !this.hitNoteIds.has(note.id))
+      .map((note) => note.pitch);
   }
 
   /** Once per animation frame, after `transport.tick()`-driven position is current. */
@@ -163,10 +234,20 @@ export class TutorEngine {
       this.handleLoopWrap();
     }
     const position = this.transport.songTimeMs;
-    if (this.mode === "DEMO") {
-      this.tickDemo(position);
-    } else {
-      this.tickWait(position);
+    switch (this.mode) {
+      case "DEMO":
+        this.tickDemo(position);
+        break;
+      case "WAIT":
+        this.tickWait(position);
+        break;
+      case "GHOST":
+        this.tickWait(position);
+        this.tickGhostHints(position);
+        break;
+      case "BLIND":
+        this.tickBlind(position);
+        break;
     }
   }
 
@@ -174,7 +255,12 @@ export class TutorEngine {
   noteOn(pitch: number, atMs: number): void {
     const songTime = this.eventSongTime(atMs);
     this.held.add(pitch);
-    if (this.mode !== "WAIT" || this.completed) return;
+    if (this.completed) return;
+    if (this.mode === "BLIND") {
+      this.scoreBlindPress(pitch, songTime);
+      return;
+    }
+    if (this.mode !== "WAIT" && this.mode !== "GHOST") return;
     const state = this.transport.transportState;
     if (state !== "playing" && state !== "paused") return;
 
@@ -189,7 +275,13 @@ export class TutorEngine {
           !this.cleared.has(group.id) &&
           group.notes.some((note) => note.pitch === pitch)
       );
-      if (!upcoming) this.onWrongPress?.(pitch);
+      if (!upcoming) {
+        this.onWrongPress?.(pitch);
+        if (this.mode === "GHOST") {
+          const active = this.activeTargetGroups(position);
+          if (active.length > 0) this.hintGroup(active[0]);
+        }
+      }
       return;
     }
 
@@ -231,9 +323,9 @@ export class TutorEngine {
 
   /**
    * Returns the engine to a fresh state for the current transport position:
-   * clears completion, cleared groups, press records, held keys and auto-note
-   * triggers (releasing any sounding auto notes). Does not touch the
-   * transport itself.
+   * clears completion, cleared groups, press records, Ghost hints, Blind hit
+   * records, held keys and auto-note triggers (releasing any sounding auto
+   * notes). Does not touch the transport itself.
    */
   reset(): void {
     for (const note of this.sounding.values()) this.onAutoNoteOff?.(note);
@@ -242,6 +334,10 @@ export class TutorEngine {
     this.held.clear();
     this.groupPresses.clear();
     this.cleared.clear();
+    this.hintedGroups.clear();
+    this.hintAnchorGroupId = null;
+    this.hitNoteIds.clear();
+    this.extraPresses = 0;
     this.completed = false;
     this.lastLoopCount = this.transport.loops;
   }
@@ -287,6 +383,74 @@ export class TutorEngine {
     }
   }
 
+  /**
+   * Ghost hesitation timer (blueprint §3.1): while the earliest uncleared
+   * target group is active, wall time at the strike line accumulates; at
+   * `HINT_TRIGGER_MS` the group's targets light up (one assist per group).
+   * The anchor resets whenever a different group becomes active.
+   */
+  private tickGhostHints(position: number): void {
+    const active = this.activeTargetGroups(position);
+    if (active.length === 0) {
+      this.hintAnchorGroupId = null;
+      return;
+    }
+    const group = active[0];
+    if (this.hintAnchorGroupId !== group.id) {
+      this.hintAnchorGroupId = group.id;
+      this.hintAnchorWallMs = this.wallTimeMs();
+    }
+    if (
+      !this.hintedGroups.has(group.id) &&
+      this.wallTimeMs() - this.hintAnchorWallMs >= HINT_TRIGGER_MS
+    ) {
+      this.hintGroup(group);
+    }
+  }
+
+  private hintGroup(group: NoteGroup): void {
+    this.hintedGroups.add(group.id);
+  }
+
+  /** Blind: constant-tempo playback with accompaniment; the segment
+   *  completes when playback reaches its end. No holds, no targets. */
+  private tickBlind(position: number): void {
+    this.tickAutoNotes(position);
+    const { endMs } = this.transport.currentRange;
+    if (
+      !this.completed &&
+      (this.transport.transportState === "ended" || position >= endMs)
+    ) {
+      this.completed = true;
+      this.onCompleted?.();
+    }
+  }
+
+  /** Blind scoring (blueprint §3.0/§3.1): a press hits the nearest
+   *  unmatched target note of the same pitch within ±150 ms; otherwise it
+   *  is an extra press. */
+  private scoreBlindPress(pitch: number, songTime: number): void {
+    const state = this.transport.transportState;
+    if (state !== "playing" && state !== "paused") return;
+    let best: ParsedNote | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (const note of this.targetNotes) {
+      if (this.hitNoteIds.has(note.id)) continue;
+      if (note.pitch !== pitch) continue;
+      const dist = Math.abs(note.startMs - songTime);
+      if (dist <= BLIND_HIT_WINDOW_MS && dist < bestDist) {
+        best = note;
+        bestDist = dist;
+      }
+    }
+    if (best === null) {
+      this.extraPresses += 1;
+      this.onWrongPress?.(pitch);
+    } else {
+      this.hitNoteIds.add(best.id);
+    }
+  }
+
   private tickAutoNotes(position: number): void {
     for (const note of this.autoNotes) {
       if (!this.triggered.has(note.id) && position >= note.startMs) {
@@ -316,12 +480,22 @@ export class TutorEngine {
         this.triggered.delete(id);
       }
     }
-    if (this.mode !== "WAIT") return;
+    if (this.mode === "BLIND") {
+      for (const note of this.targetNotes) {
+        if (note.startMs >= loop.startMs) this.hitNoteIds.delete(note.id);
+      }
+      this.extraPresses = 0;
+      this.completed = false;
+      return;
+    }
+    if (this.mode !== "WAIT" && this.mode !== "GHOST") return;
     for (const group of this.groups) {
       if (group.startMs < loop.startMs) continue;
       this.groupPresses.delete(group.id);
       this.cleared.delete(group.id);
+      this.hintedGroups.delete(group.id);
     }
+    this.hintAnchorGroupId = null;
     this.completed = false;
   }
 }

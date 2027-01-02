@@ -26,7 +26,7 @@ import {
   type SongSummary,
 } from "./contracts/ipc";
 import { PracticeHost, type PracticeSnapshot } from "./practice/practiceHost";
-import { segmentXp } from "./engine/passRules";
+import { isPass, segmentXp, type PassCheck } from "./engine/passRules";
 import { loadLesson } from "./song/lessonLoader";
 import "./App.css";
 
@@ -230,9 +230,9 @@ function App() {
     };
   }, []);
 
-  /** Logs a completed Wait-mode segment as a practice session (blueprint
-   *  §6). One record per completion episode; XP comes from the pass-rules
-   *  module. Accuracy/assists arrive with the Ghost/Blind engine (Sprint 4). */
+  /** Logs a completed Wait/Ghost/Blind segment as a practice session
+   *  (blueprint §6). One record per completion episode; the pass decision
+   *  and XP come from the pass-rules module. Demo never records. */
   useEffect(() => {
     const current = sessionRef.current;
     if (current === null || snapshot === null) return;
@@ -240,21 +240,35 @@ function App() {
       recordedCompletionRef.current = null;
       return;
     }
-    if (snapshot.mode !== "WAIT") return;
+    if (snapshot.mode === "DEMO") return;
     const key = `${current.songId}:${snapshot.segmentId}`;
     if (recordedCompletionRef.current === key) return;
     recordedCompletionRef.current = key;
     const speedPct = Math.round(snapshot.playbackSpeed * 100);
+    const check: PassCheck = {
+      mode: snapshot.mode,
+      completed: snapshot.completed,
+      assistedGroups: snapshot.assists,
+      totalGroups: snapshot.totalTargetGroups,
+      accuracy: snapshot.accuracy ?? undefined,
+    };
+    const passed = isPass(check);
     const input: PracticeSessionInput = {
       songId: current.songId,
       segmentId: snapshot.segmentId,
       handMode: snapshot.handMode,
       mode: snapshot.mode,
       speedPct,
-      assists: 0,
-      passed: true,
-      xpAwarded: segmentXp({ mode: snapshot.mode, speedPct, passed: true }),
-      missedPitches: [],
+      accuracy: snapshot.accuracy ?? undefined,
+      assists: snapshot.assists,
+      passed,
+      xpAwarded: segmentXp({
+        mode: snapshot.mode,
+        speedPct,
+        passed,
+        ghostNoPeek: snapshot.mode === "GHOST" && snapshot.assists === 0,
+      }),
+      missedPitches: snapshot.missedPitches,
     };
     invoke(Command.recordPracticeSession, { input }).catch(
       (error: unknown) => {
