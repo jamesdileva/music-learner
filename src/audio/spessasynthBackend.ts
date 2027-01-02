@@ -85,6 +85,10 @@ export class SpessasynthBackend implements SynthBackend {
     return this.ctx?.resume() ?? Promise.resolve();
   }
 
+  currentTimeMs(): number {
+    return this.ctx === null ? 0 : this.ctx.currentTime * 1000;
+  }
+
   measureLatencyMs(): number {
     if (this.ctx === null) return 0;
     const output = this.ctx.outputLatency ?? 0;

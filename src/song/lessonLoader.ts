@@ -3,8 +3,9 @@
  *
  * Validates a stored `lesson.json` payload against the shared JSON Schema
  * and merges the lesson's `FingerHint` records into the parsed notes that
- * the Rust `load_lesson` command returns. Pure — no window, no IPC; the
- * caller supplies the `load_lesson` result.
+ * the Rust `load_lesson` command returns. The payload's bar lines are passed
+ * through unchanged. Pure — no window, no IPC; the caller supplies the
+ * `load_lesson` result.
  *
  * Conventions:
  * - Validation uses the same Ajv 2020 setup as the contract tests; schema
@@ -16,7 +17,7 @@
 
 import Ajv2020 from "ajv/dist/2020";
 import { lessonSchema } from "../contracts";
-import type { FingerHint, LessonFile, LoadLessonResult, ParsedNote } from "../contracts";
+import type { BarTiming, FingerHint, LessonFile, LoadLessonResult, ParsedNote } from "../contracts";
 
 const ajv = new Ajv2020();
 const validateLesson = ajv.compile<LessonFile>(lessonSchema);
@@ -26,7 +27,7 @@ export type LessonValidation =
   | { ok: false; errors: string[] };
 
 export type PreparedLesson =
-  | { ok: true; lesson: LessonFile; notes: ParsedNote[] }
+  | { ok: true; lesson: LessonFile; notes: ParsedNote[]; bars: BarTiming[] }
   | { ok: false; errors: string[] };
 
 export function validateLessonFile(data: unknown): LessonValidation {
@@ -67,6 +68,7 @@ export function loadLesson(payload: LoadLessonResult): PreparedLesson {
     ok: true,
     lesson: validation.lesson,
     notes: mergeFingerHints(payload.notes, validation.lesson.notes),
+    bars: payload.bars,
   };
 }
 

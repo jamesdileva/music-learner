@@ -74,6 +74,18 @@ export interface ListSongsFilter {
   maxLevel?: number;
 }
 
+/** A bar line from the parser's tempo map (blueprint §3.3, §5.4). Times are
+ *  song-absolute milliseconds at 100% tempo. Measure markers render from
+ *  these; segment playback ranges derive from bar numbers. */
+export interface BarTiming {
+  /** 1-based bar number. */
+  number: number;
+  /** Bar start, ms from song start, at 100% tempo. */
+  startMs: number;
+  /** Bar end, ms from song start, at 100% tempo. */
+  endMs: number;
+}
+
 /** Result row of `list_songs`. */
 export interface SongSummary {
   id: string;
@@ -95,7 +107,9 @@ export interface ImportSongInput {
 
 /** Result of `import_song`: the `.mid` was copied into app data and a
  *  `lesson.json` sidecar written next to it (blueprint §3.3). Notes carry no
- *  fingering yet; the frontend merges `FingerHint` records from the lesson. */
+ *  fingering yet; the frontend merges `FingerHint` records from the lesson.
+ *  `bars` carries the tempo-map bar lines so segments can be played and
+ *  looped in exact song time (blueprint §9 Sprint 3). */
 export interface ImportSongResult {
   /** Stable song id derived from the title or the source file name. */
   songId: string;
@@ -105,13 +119,18 @@ export interface ImportSongResult {
   lessonPath: string;
   lesson: LessonFile;
   notes: ParsedNote[];
+  /** Bar lines of the parsed song, sorted by bar number. */
+  bars: BarTiming[];
 }
 
-/** Result of `load_lesson`: a stored `lesson.json` plus its parsed notes
- *  (blueprint §3.3). Finger hints are merged by the frontend loader. */
+/** Result of `load_lesson`: a stored `lesson.json`, its parsed notes and the
+ *  song's bar lines (blueprint §3.3). Finger hints are merged by the frontend
+ *  loader; bar lines drive segment playback and measure markers. */
 export interface LoadLessonResult {
   lesson: LessonFile;
   notes: ParsedNote[];
+  /** Bar lines of the parsed song, sorted by bar number. */
+  bars: BarTiming[];
 }
 
 /** Input for `record_practice_session` (one finished attempt). */

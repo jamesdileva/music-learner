@@ -8,6 +8,7 @@
  */
 
 import { useMemo } from "react";
+import type { FingerHint } from "../contracts";
 import {
   buildKeyboardLayout,
   DEFAULT_MAX_PITCH,
@@ -19,6 +20,10 @@ import "./VirtualKeyboard.css";
 export interface VirtualKeyboardProps {
   /** Pitches currently sounding; matching keys render pressed. */
   pressed: ReadonlySet<number>;
+  /** Pitches the learner must play next; matching keys render highlighted. */
+  targets?: ReadonlySet<number>;
+  /** Per-pitch fingering hints, shown as badges on target keys. */
+  fingerHints?: ReadonlyMap<number, NonNullable<FingerHint["finger"]>>;
   minPitch?: number;
   maxPitch?: number;
   /** Pointer input plays the synth through the same handler as MIDI/QWERTY. */
@@ -28,6 +33,8 @@ export interface VirtualKeyboardProps {
 
 export function VirtualKeyboard({
   pressed,
+  targets,
+  fingerHints,
   minPitch = DEFAULT_MIN_PITCH,
   maxPitch = DEFAULT_MAX_PITCH,
   onNoteOn,
@@ -42,11 +49,20 @@ export function VirtualKeyboard({
     <div className="virtual-keyboard" role="group" aria-label="Piano keyboard">
       {layout.map((key) => {
         const isPressed = pressed.has(key.pitch);
+        const isTarget = targets?.has(key.pitch) ?? false;
+        const finger = isTarget ? fingerHints?.get(key.pitch) : undefined;
+        const className = [
+          "vk-key",
+          key.isBlack ? "vk-key-black" : "",
+          isTarget ? "vk-key-target" : "",
+        ]
+          .filter((part) => part !== "")
+          .join(" ");
         return (
           <button
             key={key.pitch}
             type="button"
-            className={key.isBlack ? "vk-key vk-key-black" : "vk-key"}
+            className={className}
             style={{ left: `${key.leftPct}%`, width: `${key.widthPct}%` }}
             aria-label={noteName(key.pitch)}
             aria-pressed={isPressed}
@@ -59,6 +75,11 @@ export function VirtualKeyboard({
           >
             {!key.isBlack && key.pitch % 12 === 0 && (
               <span className="vk-label">{noteName(key.pitch)}</span>
+            )}
+            {finger !== undefined && (
+              <span className="vk-finger" aria-hidden="true">
+                {finger}
+              </span>
             )}
           </button>
         );

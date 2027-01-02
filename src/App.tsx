@@ -1,21 +1,31 @@
 /**
- * App shell (blueprint §2, §9 Sprint 1): routes every player input (Rust
+ * App shell (blueprint §2, §9 Sprints 1–3): routes every player input (Rust
  * `midi://` events, QWERTY mapper, pointer) through `PlayerRouter` to the
- * synth and the virtual keyboard; resumes audio on first interaction.
+ * synth; resumes audio on first interaction. Opening a song starts a
+ * `PracticeHost` session and swaps the free-play shell for the practice
+ * screen. Both paths share one input router, so practice input still sounds
+ * and window blur still releases everything.
  */
 
 import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { SpessasynthBackend } from "./audio/spessasynthBackend";
+import { PracticeScreen } from "./components/PracticeScreen";
 import { VirtualKeyboard } from "./components/VirtualKeyboard";
 import { PlayerRouter } from "./input/playerRouter";
 import { QwertyMapper } from "./input/qwerty";
 import {
+  Command,
   MidiEvent,
+  type LoadLessonResult,
   type MidiCcPayload,
   type MidiNoteOffPayload,
   type MidiNoteOnPayload,
+  type SongSummary,
 } from "./contracts/ipc";
+import { PracticeHost, type PracticeSnapshot } from "./practice/practiceHost";
+import { loadLesson } from "./song/lessonLoader";
 import "./App.css";
 
 /** Bundled GeneralUser GS piano sound font (vite `public/` asset). */
@@ -26,14 +36,28 @@ const POINTER_VELOCITY = 96;
 
 type AudioState = "idle" | "loading" | "ready" | "error";
 
+interface PracticeSession {
+  title: string;
+  host: PracticeHost;
+}
+
 function App() {
   const [pressed, setPressed] = useState<ReadonlySet<number>>(() => new Set());
   const [audioState, setAudioState] = useState<AudioState>("idle");
   const [latencyMs, setLatencyMs] = useState(0);
+  const [session, setSession] = useState<PracticeSession | null>(null);
+  const [snapshot, setSnapshot] = useState<PracticeSnapshot | null>(null);
+  const [songs, setSongs] = useState<SongSummary[]>([]);
+  const [songsLoaded, setSongsLoaded] = useState(false);
+  const [songsError, setSongsError] = useState<string | null>(null);
+  const [loadingSongId, setLoadingSongId] = useState<string | null>(null);
+  const [songError, setSongError] = useState<string | null>(null);
 
   const backendRef = useRef<SpessasynthBackend | null>(null);
   const routerRef = useRef<PlayerRouter | null>(null);
   const audioStartedRef = useRef(false);
+  const sessionRef = useRef<PracticeSession | null>(null);
+  const pressedRef = useRef<ReadonlySet<number>>(new Set());
 
   function ensureAudio(): void {
     if (audioStartedRef.current) return;
@@ -58,8 +82,67 @@ function App() {
       backend,
       nowMs: () => Date.now(),
       onFirstNote: ensureAudio,
-      onPressedChange: (next) => setPressed(new Set(next)),
+      onPressedChange: (next) => {
+        pressedRef.current = new Set(next);
+        setPressed(new Set(next));
+      },
     });
+  }
+
+  /** One input path for every source: synth first (immediacy), then the
+   *  practice host (which shifts `atMs` into song time itself). */
+  function routeNoteOn(pitch: number, velocity: number, atMs: number): void {
+    ensureAudio();
+    routerRef.current?.noteOn(pitch, velocity);
+    sessionRef.current?.host.noteOn(pitch, atMs);
+  }
+
+  function routeNoteOff(pitch: number): void {
+    routerRef.current?.noteOff(pitch);
+    sessionRef.current?.host.noteOff(pitch);
+  }
+
+  async function openSong(songId: string): Promise<void> {
+    setSongError(null);
+    setLoadingSongId(songId);
+    try {
+      const payload = await invoke<LoadLessonResult>(
+        Command.loadLesson,
+        { songId }
+      );
+      const prepared = loadLesson(payload);
+      if (!prepared.ok) {
+        setSongError(`${songId}: ${prepared.errors.join("; ")}`);
+        return;
+      }
+      const backend = backendRef.current;
+      if (backend === null) return;
+      const host = new PracticeHost({
+        audioTimeMs: () => backend.currentTimeMs(),
+        wallTimeMs: () => Date.now(),
+        lesson: prepared.lesson,
+        notes: prepared.notes,
+        bars: prepared.bars,
+        autoNoteOn: (note) =>
+          routerRef.current?.noteOn(note.pitch, note.velocity),
+        autoNoteOff: (note) => routerRef.current?.noteOff(note.pitch),
+        onSnapshot: setSnapshot,
+      });
+      const next: PracticeSession = { title: prepared.lesson.title, host };
+      sessionRef.current = next;
+      setSession(next);
+      setSnapshot(host.snapshot());
+    } catch (error) {
+      setSongError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoadingSongId(null);
+    }
+  }
+
+  function closeSession(): void {
+    sessionRef.current = null;
+    setSession(null);
+    setSnapshot(null);
   }
 
   useEffect(() => {
@@ -68,8 +151,8 @@ function App() {
 
     const mapper = new QwertyMapper({
       nowMs: () => Date.now(),
-      onNoteOn: (event) => router.noteOn(event.pitch, event.velocity),
-      onNoteOff: (event) => router.noteOff(event.pitch),
+      onNoteOn: (event) => routeNoteOn(event.pitch, event.velocity, event.atMs),
+      onNoteOff: (event) => routeNoteOff(event.pitch),
     });
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -78,6 +161,9 @@ function App() {
     };
     const onKeyUp = (event: KeyboardEvent) => mapper.keyUp(event.key);
     const onBlur = () => {
+      for (const pitch of pressedRef.current) {
+        sessionRef.current?.host.noteOff(pitch);
+      }
       mapper.releaseAll();
       router.releaseAll();
     };
@@ -92,10 +178,14 @@ function App() {
     let cancelled = false;
     void Promise.all([
       listen<MidiNoteOnPayload>(MidiEvent.noteOn, (event) =>
-        router.noteOn(event.payload.pitch, event.payload.velocity),
+        routeNoteOn(
+          event.payload.pitch,
+          event.payload.velocity,
+          event.payload.atMs
+        )
       ),
       listen<MidiNoteOffPayload>(MidiEvent.noteOff, (event) =>
-        router.noteOff(event.payload.pitch),
+        routeNoteOff(event.payload.pitch)
       ),
       listen<MidiCcPayload>(MidiEvent.cc, (event) => router.handleCc(event.payload)),
     ]).then((fns) => {
@@ -110,6 +200,24 @@ function App() {
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("pointerdown", onPointerDown);
       for (const unlisten of unlistens) unlisten();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    invoke<SongSummary[]>(Command.listSongs)
+      .then((list) => {
+        if (cancelled) return;
+        setSongs(list);
+        setSongsLoaded(true);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setSongsError(error instanceof Error ? error.message : String(error));
+        }
+      });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -130,15 +238,62 @@ function App() {
           {statusText}
         </p>
       </header>
-      <VirtualKeyboard
-        pressed={pressed}
-        onNoteOn={(pitch) => routerRef.current?.noteOn(pitch, POINTER_VELOCITY)}
-        onNoteOff={(pitch) => routerRef.current?.noteOff(pitch)}
-      />
-      <p className="app-hint">
-        Play with a MIDI keyboard, your computer keyboard (A–K; Z/X shifts
-        octave), or the mouse.
-      </p>
+      {session !== null && snapshot !== null ? (
+        <PracticeScreen
+          host={session.host}
+          snapshot={snapshot}
+          title={session.title}
+          pressed={pressed}
+          onNoteOn={(pitch) =>
+            routeNoteOn(pitch, POINTER_VELOCITY, Date.now())
+          }
+          onNoteOff={(pitch) => routeNoteOff(pitch)}
+          onExit={closeSession}
+        />
+      ) : (
+        <>
+          <div className="app-songs">
+            {songs.map((song) => (
+              <button
+                key={song.id}
+                type="button"
+                disabled={loadingSongId !== null}
+                onClick={() => void openSong(song.id)}
+              >
+                {loadingSongId === song.id
+                  ? "Loading…"
+                  : `Practice: ${song.title}${
+                      song.composer !== undefined ? ` — ${song.composer}` : ""
+                    } (Level ${song.suggestedLevel})`}
+              </button>
+            ))}
+          </div>
+          {songsError !== null && (
+            <p className="app-status" data-state="error" role="alert">
+              {songsError}
+            </p>
+          )}
+          {songError !== null && (
+            <p className="app-status" data-state="error" role="alert">
+              {songError}
+            </p>
+          )}
+          {songsLoaded && songs.length === 0 && songsError === null && (
+            <p className="app-hint">No songs stored yet.</p>
+          )}
+          <VirtualKeyboard
+            pressed={pressed}
+            onNoteOn={(pitch) =>
+              routeNoteOn(pitch, POINTER_VELOCITY, Date.now())
+            }
+            onNoteOff={(pitch) => routeNoteOff(pitch)}
+          />
+          <p className="app-hint">
+            Play with a MIDI keyboard, your computer keyboard (A–K; Z/X shifts
+            octave), or the mouse.
+          </p>
+        </>
+      )}
     </main>
   );
 }

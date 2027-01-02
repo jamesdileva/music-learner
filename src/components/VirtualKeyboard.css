@@ -46,3 +46,23 @@
 .virtual-keyboard .vk-key-black[aria-pressed="true"] {
   background: #2456a8;
 }
+
+.virtual-keyboard .vk-key-target {
+  border-color: #ffd166;
+  box-shadow: inset 0 0 0 2px #ffd166;
+}
+
+.virtual-keyboard .vk-finger {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffd166;
+  color: #1a1a1e;
+  font: 700 10px/16px system-ui, sans-serif;
+  text-align: center;
+}

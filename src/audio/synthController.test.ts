@@ -36,6 +36,10 @@ class FakeSynthBackend implements SynthBackend {
     return Promise.resolve();
   }
 
+  currentTimeMs(): number {
+    return 0;
+  }
+
   measureLatencyMs(): number {
     return this.latencyMs;
   }

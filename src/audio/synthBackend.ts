@@ -18,6 +18,9 @@ export interface SynthBackend {
   allNotesOff(channel: number): void;
   /** Resumes the audio context; call on first user interaction. */
   resume(): Promise<void>;
+  /** Master clock (blueprint §3.0): audio-context time in ms; 0 before init.
+   *  The transport derives song position from this, never from frame counts. */
+  currentTimeMs(): number;
   /** Measured output latency in ms, feeds the `audio_offset_ms` calibration (§3.0). */
   measureLatencyMs(): number;
   destroy(): void;
