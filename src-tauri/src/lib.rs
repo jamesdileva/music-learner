@@ -2,6 +2,7 @@
 pub mod db;
 mod midi_io;
 pub mod midi_parser;
+pub mod progress;
 pub mod song_store;
 
 use std::path::PathBuf;
@@ -21,7 +22,16 @@ fn list_midi_ports() -> Vec<midi_io::MidiPortSummary> {
 fn list_songs(
     filter: Option<song_store::ListSongsFilter>,
 ) -> Result<Vec<song_store::SongSummary>, String> {
-    song_store::list_songs(filter.as_ref()).map_err(|err| err.to_string())
+    let mut summaries =
+        song_store::list_songs(filter.as_ref()).map_err(|err| err.to_string())?;
+    // Progress is best-effort: a broken database must not hide the library.
+    if let Ok(root) = song_store::app_data_songs_root()
+        && let Ok(conn) = db::open_app_data()
+        && let Err(err) = progress::enrich_summaries(&conn, &root, &mut summaries)
+    {
+        eprintln!("song progress enrichment failed: {err}");
+    }
+    Ok(summaries)
 }
 
 #[tauri::command]
@@ -30,8 +40,18 @@ fn import_song(
     title: Option<String>,
     composer: Option<String>,
 ) -> Result<song_store::ImportedSong, String> {
-    song_store::import(&source_path, title.as_deref(), composer.as_deref())
-        .map_err(|err| err.to_string())
+    let imported = song_store::import(&source_path, title.as_deref(), composer.as_deref())
+        .map_err(|err| err.to_string())?;
+    sync_song_registry();
+    Ok(imported)
+}
+
+#[tauri::command]
+fn record_practice_session(
+    input: progress::PracticeSessionInput,
+) -> Result<(), String> {
+    let conn = db::open_app_data().map_err(|err| err.to_string())?;
+    progress::record_session(&conn, &input).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -78,6 +98,25 @@ fn seed_starter_songs(app: &tauri::App) {
     }
 }
 
+/// Best-effort refresh of the `songs` registry table from stored lessons.
+/// Startup and every import converge the database with the songs folder.
+fn sync_song_registry() {
+    let root = match song_store::app_data_songs_root() {
+        Ok(root) => root,
+        Err(err) => {
+            eprintln!("song registry not synced (no app data dir): {err}");
+            return;
+        }
+    };
+    match db::open_app_data() {
+        Ok(conn) => match progress::sync_songs_table(&conn, &root) {
+            Ok(count) => eprintln!("song registry synced: {count} songs"),
+            Err(err) => eprintln!("song registry sync failed: {err}"),
+        },
+        Err(err) => eprintln!("song registry not synced: {err}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -87,11 +126,13 @@ pub fn run() {
             list_midi_ports,
             list_songs,
             import_song,
-            load_lesson
+            load_lesson,
+            record_practice_session
         ])
         .setup(|app| {
             midi_io::spawn(app.handle().clone());
             seed_starter_songs(app);
+            sync_song_registry();
             Ok(())
         })
         .run(tauri::generate_context!())

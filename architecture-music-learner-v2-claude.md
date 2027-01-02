@@ -303,7 +303,7 @@ Order: 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7. "Parallel" lists work that c
 - **Parallel:** transport + engine, renderer.
 
 ### Sprint 4: Persistence, Ghost & Blind
-- [ ] SQLite schema, migrations, session logging.
+- [x] SQLite schema, migrations, session logging.
 - [ ] Ghost and Blind modes, metronome, scoring.
 - [ ] Settings: device, volumes, latency calibration.
 - **Done when:** pass rules are unit-tested and progress survives a restart.

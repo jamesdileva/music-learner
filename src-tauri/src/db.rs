@@ -26,6 +26,7 @@ pub const SCHEMA_VERSION: i64 = 1;
 pub enum DbError {
     Io(std::io::Error),
     Sqlite(rusqlite::Error),
+    Json(serde_json::Error),
     NoAppData,
     SchemaTooNew(i64),
 }
@@ -35,6 +36,7 @@ impl fmt::Display for DbError {
         match self {
             DbError::Io(err) => write!(f, "file error: {err}"),
             DbError::Sqlite(err) => write!(f, "database error: {err}"),
+            DbError::Json(err) => write!(f, "json error: {err}"),
             DbError::NoAppData => write!(f, "APPDATA environment variable is not set"),
             DbError::SchemaTooNew(version) => write!(
                 f,
@@ -55,6 +57,12 @@ impl From<std::io::Error> for DbError {
 impl From<rusqlite::Error> for DbError {
     fn from(err: rusqlite::Error) -> Self {
         DbError::Sqlite(err)
+    }
+}
+
+impl From<serde_json::Error> for DbError {
+    fn from(err: serde_json::Error) -> Self {
+        DbError::Json(err)
     }
 }
 

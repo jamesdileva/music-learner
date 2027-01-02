@@ -22,6 +22,7 @@ import {
   type MidiCcPayload,
   type MidiNoteOffPayload,
   type MidiNoteOnPayload,
+  type PracticeSessionInput,
   type SongSummary,
 } from "./contracts/ipc";
 import { PracticeHost, type PracticeSnapshot } from "./practice/practiceHost";
@@ -37,6 +38,7 @@ const POINTER_VELOCITY = 96;
 type AudioState = "idle" | "loading" | "ready" | "error";
 
 interface PracticeSession {
+  songId: string;
   title: string;
   host: PracticeHost;
 }
@@ -58,6 +60,7 @@ function App() {
   const audioStartedRef = useRef(false);
   const sessionRef = useRef<PracticeSession | null>(null);
   const pressedRef = useRef<ReadonlySet<number>>(new Set());
+  const recordedCompletionRef = useRef<string | null>(null);
 
   function ensureAudio(): void {
     if (audioStartedRef.current) return;
@@ -128,8 +131,13 @@ function App() {
         autoNoteOff: (note) => routerRef.current?.noteOff(note.pitch),
         onSnapshot: setSnapshot,
       });
-      const next: PracticeSession = { title: prepared.lesson.title, host };
+      const next: PracticeSession = {
+        songId,
+        title: prepared.lesson.title,
+        host,
+      };
       sessionRef.current = next;
+      recordedCompletionRef.current = null;
       setSession(next);
       setSnapshot(host.snapshot());
     } catch (error) {
@@ -220,6 +228,38 @@ function App() {
       cancelled = true;
     };
   }, []);
+
+  /** Logs a completed Wait-mode segment as a practice session (blueprint
+   *  §6). One record per completion episode; XP/assists arrive with the
+   *  pass-rules module (Sprint 4, task 4.3). */
+  useEffect(() => {
+    const current = sessionRef.current;
+    if (current === null || snapshot === null) return;
+    if (!snapshot.completed) {
+      recordedCompletionRef.current = null;
+      return;
+    }
+    if (snapshot.mode !== "WAIT") return;
+    const key = `${current.songId}:${snapshot.segmentId}`;
+    if (recordedCompletionRef.current === key) return;
+    recordedCompletionRef.current = key;
+    const input: PracticeSessionInput = {
+      songId: current.songId,
+      segmentId: snapshot.segmentId,
+      handMode: snapshot.handMode,
+      mode: snapshot.mode,
+      speedPct: Math.round(snapshot.playbackSpeed * 100),
+      assists: 0,
+      passed: true,
+      xpAwarded: 0,
+      missedPitches: [],
+    };
+    invoke(Command.recordPracticeSession, { input }).catch(
+      (error: unknown) => {
+        setSongError(error instanceof Error ? error.message : String(error));
+      }
+    );
+  }, [snapshot]);
 
   const statusText =
     audioState === "ready"
