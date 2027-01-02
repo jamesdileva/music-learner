@@ -151,7 +151,7 @@ describe("song import and lesson load payloads", () => {
     expect(Command.loadLesson).toBe("load_lesson");
   });
 
-  it("ImportSongResult carries app-data paths, the lesson and parsed notes", () => {
+  it("ImportSongResult carries app-data paths, the lesson, parsed notes and bar lines", () => {
     const result: ImportSongResult = {
       songId: referenceLesson.songId,
       midiPath: "C:/appdata/songs/ode-to-joy/ode-to-joy.mid",
@@ -169,14 +169,21 @@ describe("song import and lesson load payloads", () => {
           beat: 1,
         },
       ],
+      bars: [{ number: 1, startMs: 0, endMs: 2000 }],
     };
     expect(result.lesson.songId).toBe(result.songId);
     expect(result.notes).toHaveLength(1);
+    expect(result.bars).toEqual([{ number: 1, startMs: 0, endMs: 2000 }]);
   });
 
-  it("LoadLessonResult pairs a lesson with its parsed notes", () => {
-    const result: LoadLessonResult = { lesson: referenceLesson, notes: [] };
+  it("LoadLessonResult pairs a lesson with its parsed notes and bar lines", () => {
+    const bars = [
+      { number: 1, startMs: 0, endMs: 2000 },
+      { number: 2, startMs: 2000, endMs: 4000 },
+    ];
+    const result: LoadLessonResult = { lesson: referenceLesson, notes: [], bars };
     expect(result.lesson.version).toBe("1.0");
     expect(result.notes).toEqual([]);
+    expect(result.bars).toEqual(bars);
   });
 });

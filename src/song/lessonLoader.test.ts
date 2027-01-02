@@ -132,22 +132,29 @@ describe("mergeFingerHints", () => {
 });
 
 describe("loadLesson", () => {
+  const bars = [
+    { number: 1, startMs: 0, endMs: 2000 },
+    { number: 2, startMs: 2000, endMs: 4000 },
+  ];
+
   it("validates the lesson and merges its hints into the notes", () => {
     const result = loadLesson({
       lesson: lesson({ notes: [{ bar: 1, beat: 1, pitch: 64, finger: 2 }] }),
       notes: [note()],
+      bars,
     });
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.lesson.songId).toBe("ode-to-joy");
       expect(result.notes[0].finger).toBe(2);
+      expect(result.bars).toEqual(bars);
     }
   });
 
   it("reports schema errors without merging", () => {
     const invalid = lesson();
     invalid.bpm = 0;
-    const result = loadLesson({ lesson: invalid, notes: [note()] });
+    const result = loadLesson({ lesson: invalid, notes: [note()], bars });
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.errors.length).toBeGreaterThan(0);
@@ -155,7 +162,7 @@ describe("loadLesson", () => {
   });
 
   it("keeps notes unfingered when the lesson carries no hints", () => {
-    const result = loadLesson({ lesson: lesson(), notes: [note()] });
+    const result = loadLesson({ lesson: lesson(), notes: [note()], bars });
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.notes).toEqual([note()]);

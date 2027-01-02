@@ -13,7 +13,9 @@
 //! - Result notes carry no fingering; the frontend merges `FingerHint`
 //!   records from the lesson file.
 //! - `load_song`/`load_from` re-read a stored song: `lesson.json` plus the
-//!   `.mid` file it names, with the MIDI re-parsed into notes.
+//!   `.mid` file it names, with the MIDI re-parsed into notes. Both results
+//!   also carry the song's bar lines so the frontend can play and loop
+//!   segments in exact song time.
 
 use std::env;
 use std::fmt;
@@ -22,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::midi_parser::{self, LessonFile, ParsedNote};
+use crate::midi_parser::{self, BarLine, LessonFile, ParsedNote};
 
 pub const APP_DIR_NAME: &str = "KeyCraft";
 pub const SONGS_DIR_NAME: &str = "songs";
@@ -77,6 +79,7 @@ pub struct ImportedSong {
     pub lesson_path: PathBuf,
     pub lesson: LessonFile,
     pub notes: Vec<ParsedNote>,
+    pub bars: Vec<BarLine>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -84,6 +87,7 @@ pub struct ImportedSong {
 pub struct LoadedLesson {
     pub lesson: LessonFile,
     pub notes: Vec<ParsedNote>,
+    pub bars: Vec<BarLine>,
 }
 
 pub fn import(
@@ -121,6 +125,7 @@ pub fn import_into(
         lesson_path,
         lesson,
         notes: song.notes.clone(),
+        bars: song.bars.clone(),
     })
 }
 
@@ -137,6 +142,7 @@ pub fn load_from(song_dir: &Path) -> Result<LoadedLesson, ImportError> {
     Ok(LoadedLesson {
         lesson,
         notes: song.notes,
+        bars: song.bars,
     })
 }
 
@@ -213,6 +219,9 @@ mod tests {
         assert_eq!(stored.segments[0].start_bar, 1);
         assert_eq!(stored.segments[0].end_bar, 4);
         assert!(!result.notes.is_empty());
+        assert!(!result.bars.is_empty());
+        assert_eq!(result.bars[0].number, 1);
+        assert_eq!(result.bars[0].start_ms, 0);
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
@@ -286,6 +295,7 @@ mod tests {
         let loaded = load_from(&dir.join(&imported.song_id)).expect("load");
         assert_eq!(loaded.lesson, imported.lesson);
         assert_eq!(loaded.notes, imported.notes);
+        assert_eq!(loaded.bars, imported.bars);
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
