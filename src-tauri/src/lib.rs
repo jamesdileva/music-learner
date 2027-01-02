@@ -3,6 +3,7 @@ pub mod db;
 mod midi_io;
 pub mod midi_parser;
 pub mod progress;
+pub mod settings;
 pub mod song_store;
 
 use std::path::PathBuf;
@@ -57,6 +58,18 @@ fn record_practice_session(
 #[tauri::command]
 fn load_lesson(song_id: String) -> Result<song_store::LoadedLesson, String> {
     song_store::load_song(&song_id).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn get_settings() -> Result<settings::AppSettings, String> {
+    let conn = db::open_app_data().map_err(|err| err.to_string())?;
+    settings::get_settings(&conn).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn set_settings(settings: settings::AppSettings) -> Result<settings::AppSettings, String> {
+    let conn = db::open_app_data().map_err(|err| err.to_string())?;
+    settings::set_settings(&conn, &settings).map_err(|err| err.to_string())
 }
 
 /// Best-effort first-run copy of the bundled starter packs into app data.
@@ -127,7 +140,9 @@ pub fn run() {
             list_songs,
             import_song,
             load_lesson,
-            record_practice_session
+            record_practice_session,
+            get_settings,
+            set_settings
         ])
         .setup(|app| {
             midi_io::spawn(app.handle().clone());

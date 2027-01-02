@@ -29,6 +29,7 @@ pub enum DbError {
     Json(serde_json::Error),
     NoAppData,
     SchemaTooNew(i64),
+    InvalidSettings(String),
 }
 
 impl fmt::Display for DbError {
@@ -42,6 +43,7 @@ impl fmt::Display for DbError {
                 f,
                 "database schema version {version} is newer than this build ({SCHEMA_VERSION})"
             ),
+            DbError::InvalidSettings(msg) => write!(f, "invalid settings: {msg}"),
         }
     }
 }

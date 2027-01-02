@@ -405,6 +405,30 @@ describe("PracticeHost: blind mode", () => {
     expect(ghost.assists).toBe(0);
   });
 
+  it("applies live latency calibration to input timestamps", () => {
+    const { clock, host } = hostHarness();
+    host.setMode("BLIND");
+    host.play();
+    host.tick();
+
+    // A 200 ms positive calibration shifts the press 200 ms earlier in song
+    // time: outside the ±150 ms window of the downbeat note, so it counts
+    // as an extra press instead of a hit.
+    host.setAudioOffsetMs(200);
+    host.noteOn(60, clock.wallMs);
+    const shifted = host.snapshot();
+    expect(shifted.accuracy).toBeCloseTo(0);
+    expect(shifted.missedPitches).toEqual([60, 62, 48]);
+
+    // Back to zero: the same press position hits the note again. The extra
+    // press from the shifted attempt stays in the accuracy denominator.
+    host.setAudioOffsetMs(0);
+    host.noteOn(60, clock.wallMs);
+    const restored = host.snapshot();
+    expect(restored.accuracy).toBeCloseTo(1 / 4);
+    expect(restored.missedPitches).toEqual([62, 48]);
+  });
+
   it("fires beats only while playing and only in blind mode", () => {
     const { clock, rec, host } = hostHarness();
     host.play();

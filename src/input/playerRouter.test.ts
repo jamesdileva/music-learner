@@ -11,10 +11,13 @@ import { PlayerRouter } from "./playerRouter";
 import { QwertyMapper } from "./qwerty";
 
 type BackendCall =
-  | { kind: "noteOn"; pitch: number; velocity: number }
-  | { kind: "noteOff"; pitch: number }
-  | { kind: "sustain"; on: boolean }
-  | { kind: "allNotesOff" };
+  | { kind: "noteOn"; channel: number; pitch: number; velocity: number }
+  | { kind: "noteOff"; channel: number; pitch: number }
+  | { kind: "sustain"; channel: number; on: boolean }
+  | { kind: "allNotesOff"; channel: number }
+  | { kind: "channelVolume"; channel: number; volume: number }
+  | { kind: "metronomeVolume"; volume: number }
+  | { kind: "click"; accented: boolean };
 
 type NoteOnCall = Extract<BackendCall, { kind: "noteOn" }>;
 type SustainCall = Extract<BackendCall, { kind: "sustain" }>;
@@ -23,17 +26,26 @@ function createFakeBackend(): SynthBackend & { calls: BackendCall[] } {
   const calls: BackendCall[] = [];
   return {
     calls,
-    noteOn: (_channel, pitch, velocity) => {
-      calls.push({ kind: "noteOn", pitch, velocity });
+    noteOn: (channel, pitch, velocity) => {
+      calls.push({ kind: "noteOn", channel, pitch, velocity });
     },
-    noteOff: (_channel, pitch) => {
-      calls.push({ kind: "noteOff", pitch });
+    noteOff: (channel, pitch) => {
+      calls.push({ kind: "noteOff", channel, pitch });
     },
-    setSustain: (_channel, on) => {
-      calls.push({ kind: "sustain", on });
+    setSustain: (channel, on) => {
+      calls.push({ kind: "sustain", channel, on });
     },
-    allNotesOff: () => {
-      calls.push({ kind: "allNotesOff" });
+    allNotesOff: (channel) => {
+      calls.push({ kind: "allNotesOff", channel });
+    },
+    setChannelVolume: (channel, volume) => {
+      calls.push({ kind: "channelVolume", channel, volume });
+    },
+    setMetronomeVolume: (volume) => {
+      calls.push({ kind: "metronomeVolume", volume });
+    },
+    playMetronomeClick: (accented) => {
+      calls.push({ kind: "click", accented });
     },
     resume: () => Promise.resolve(),
     currentTimeMs: () => 0,
@@ -116,14 +128,14 @@ describe("PlayerRouter", () => {
     const sustains = backend.calls.filter(
       (call): call is SustainCall => call.kind === "sustain",
     );
-    expect(sustains).toEqual([{ kind: "sustain", on: true }]);
+    expect(sustains).toEqual([{ kind: "sustain", channel: 0, on: true }]);
 
     router.handleCc({ virtual: false, controller: 64, value: 63, atMs: 0 });
     expect(
       backend.calls.filter((call): call is SustainCall => call.kind === "sustain"),
     ).toEqual([
-      { kind: "sustain", on: true },
-      { kind: "sustain", on: false },
+      { kind: "sustain", channel: 0, on: true },
+      { kind: "sustain", channel: 0, on: false },
     ]);
   });
 
@@ -144,5 +156,62 @@ describe("PlayerRouter", () => {
     expect(router.voiceCount).toBe(2);
     router.noteOff(60);
     expect(router.voiceCount).toBe(1);
+  });
+});
+
+describe("PlayerRouter backing path (blueprint §5 mixer)", () => {
+  it("routes backing notes to channel 1 and honours an explicit channel", () => {
+    const backend = createFakeBackend();
+    const router = new PlayerRouter({ backend, nowMs: () => 0 });
+    router.backingOn(48, 80);
+    router.backingOff(48);
+    expect(backend.calls).toEqual([
+      { kind: "noteOn", channel: 1, pitch: 48, velocity: 80 },
+      { kind: "noteOff", channel: 1, pitch: 48 },
+    ]);
+
+    const custom = createFakeBackend();
+    const customRouter = new PlayerRouter({
+      backend: custom,
+      nowMs: () => 0,
+      backingChannel: 9,
+    });
+    customRouter.backingOn(48, 80);
+    expect(custom.calls[0]).toEqual({ kind: "noteOn", channel: 9, pitch: 48, velocity: 80 });
+  });
+
+  it("lights backing notes in the pressed set without consuming the first-note hook", () => {
+    const backend = createFakeBackend();
+    let firstNotes = 0;
+    const snapshots: number[][] = [];
+    const router = new PlayerRouter({
+      backend,
+      nowMs: () => 0,
+      onFirstNote: () => {
+        firstNotes += 1;
+      },
+      onPressedChange: (pressed) => snapshots.push([...pressed]),
+    });
+
+    router.backingOn(60, 96);
+    expect([...router.pressedPitches]).toEqual([60]);
+    expect(firstNotes).toBe(0);
+    router.backingOff(60);
+    expect(snapshots).toEqual([[60], []]);
+    expect(router.pressedPitches.size).toBe(0);
+  });
+
+  it("releaseAll silences the backing channel too", () => {
+    const backend = createFakeBackend();
+    const router = new PlayerRouter({ backend, nowMs: () => 0 });
+    router.noteOn(60, 96);
+    router.backingOn(48, 80);
+    router.releaseAll();
+    const offs = backend.calls.filter((call) => call.kind === "allNotesOff");
+    expect(offs).toEqual([
+      { kind: "allNotesOff", channel: 0 },
+      { kind: "allNotesOff", channel: 1 },
+    ]);
+    expect(router.pressedPitches.size).toBe(0);
   });
 });

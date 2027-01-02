@@ -11,13 +11,16 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { SpessasynthBackend } from "./audio/spessasynthBackend";
+import { BACKING_CHANNEL, PLAYER_CHANNEL } from "./audio/synthBackend";
 import { PracticeScreen } from "./components/PracticeScreen";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { VirtualKeyboard } from "./components/VirtualKeyboard";
 import { PlayerRouter } from "./input/playerRouter";
 import { QwertyMapper } from "./input/qwerty";
 import {
   Command,
   MidiEvent,
+  type AppSettings,
   type LoadLessonResult,
   type MidiCcPayload,
   type MidiNoteOffPayload,
@@ -55,6 +58,8 @@ function App() {
   const [songsError, setSongsError] = useState<string | null>(null);
   const [loadingSongId, setLoadingSongId] = useState<string | null>(null);
   const [songError, setSongError] = useState<string | null>(null);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const backendRef = useRef<SpessasynthBackend | null>(null);
   const routerRef = useRef<PlayerRouter | null>(null);
@@ -62,6 +67,7 @@ function App() {
   const sessionRef = useRef<PracticeSession | null>(null);
   const pressedRef = useRef<ReadonlySet<number>>(new Set());
   const recordedCompletionRef = useRef<string | null>(null);
+  const settingsRef = useRef<AppSettings | null>(null);
 
   function ensureAudio(): void {
     if (audioStartedRef.current) return;
@@ -91,6 +97,31 @@ function App() {
         setPressed(new Set(next));
       },
     });
+  }
+
+  /** Pushes the §5 mixer into the audio backend; values set before init are
+   *  buffered by the backend and applied once the synth is ready. */
+  function applySettings(next: AppSettings): void {
+    const backend = backendRef.current;
+    if (backend === null) return;
+    backend.setChannelVolume(PLAYER_CHANNEL, next.volumePiano);
+    backend.setChannelVolume(BACKING_CHANNEL, next.volumeBacking);
+    backend.setMetronomeVolume(next.volumeMetronome);
+  }
+
+  /** Device filter for hardware MIDI events: with a selected port only that
+   *  port passes; virtual (QWERTY/pointer) input always passes. */
+  function acceptsPort(payload: {
+    virtual: boolean;
+    portId?: string;
+  }): boolean {
+    const device = settingsRef.current?.midiDeviceId;
+    return (
+      device === undefined ||
+      device === null ||
+      payload.virtual ||
+      payload.portId === device
+    );
   }
 
   /** One input path for every source: synth first (immediacy), then the
@@ -127,9 +158,11 @@ function App() {
         lesson: prepared.lesson,
         notes: prepared.notes,
         bars: prepared.bars,
+        audioOffsetMs: settingsRef.current?.audioOffsetMs ?? 0,
         autoNoteOn: (note) =>
-          routerRef.current?.noteOn(note.pitch, note.velocity),
-        autoNoteOff: (note) => routerRef.current?.noteOff(note.pitch),
+          routerRef.current?.backingOn(note.pitch, note.velocity),
+        autoNoteOff: (note) => routerRef.current?.backingOff(note.pitch),
+        onBeat: (beat) => backendRef.current?.playMetronomeClick(beat.downbeat),
         onSnapshot: setSnapshot,
       });
       const next: PracticeSession = {
@@ -186,17 +219,22 @@ function App() {
     let unlistens: UnlistenFn[] = [];
     let cancelled = false;
     void Promise.all([
-      listen<MidiNoteOnPayload>(MidiEvent.noteOn, (event) =>
+      listen<MidiNoteOnPayload>(MidiEvent.noteOn, (event) => {
+        if (!acceptsPort(event.payload)) return;
         routeNoteOn(
           event.payload.pitch,
           event.payload.velocity,
           event.payload.atMs
-        )
-      ),
-      listen<MidiNoteOffPayload>(MidiEvent.noteOff, (event) =>
-        routeNoteOff(event.payload.pitch)
-      ),
-      listen<MidiCcPayload>(MidiEvent.cc, (event) => router.handleCc(event.payload)),
+        );
+      }),
+      listen<MidiNoteOffPayload>(MidiEvent.noteOff, (event) => {
+        if (!acceptsPort(event.payload)) return;
+        routeNoteOff(event.payload.pitch);
+      }),
+      listen<MidiCcPayload>(MidiEvent.cc, (event) => {
+        if (!acceptsPort(event.payload)) return;
+        router.handleCc(event.payload);
+      }),
     ]).then((fns) => {
       unlistens = fns;
       if (cancelled) for (const unlisten of fns) unlisten();
@@ -211,6 +249,36 @@ function App() {
       for (const unlisten of unlistens) unlisten();
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    invoke<AppSettings>(Command.getSettings)
+      .then((loaded) => {
+        if (cancelled) return;
+        settingsRef.current = loaded;
+        setSettings(loaded);
+        applySettings(loaded);
+      })
+      .catch(() => {
+        // Settings are best-effort: core defaults apply when the database
+        // is unavailable; the panel simply stays closed.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** Persists the settings object, applies the mixer live and pushes the
+   *  latency calibration into a running session (blueprint §3.0). */
+  async function saveSettings(next: AppSettings): Promise<void> {
+    const stored = await invoke<AppSettings>(Command.setSettings, {
+      settings: next,
+    });
+    settingsRef.current = stored;
+    setSettings(stored);
+    applySettings(stored);
+    sessionRef.current?.host.setAudioOffsetMs(stored.audioOffsetMs);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -289,11 +357,28 @@ function App() {
   return (
     <main className="app-shell">
       <header className="app-header">
-        <h1>KeyCraft</h1>
+        <div className="app-header-row">
+          <h1>KeyCraft</h1>
+          <button
+            type="button"
+            disabled={settings === null}
+            onClick={() => setSettingsOpen(true)}
+          >
+            Settings
+          </button>
+        </div>
         <p className="app-status" data-state={audioState}>
           {statusText}
         </p>
       </header>
+      {settingsOpen && settings !== null && (
+        <SettingsPanel
+          settings={settings}
+          measuredLatencyMs={latencyMs}
+          onSave={(next) => saveSettings(next)}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       {session !== null && snapshot !== null ? (
         <PracticeScreen
           host={session.host}

@@ -237,6 +237,13 @@ export class PracticeHost {
     this.publish();
   }
 
+  /** Live latency-calibration update (blueprint §3.0): input timestamps are
+   *  shifted from the next event on; nothing replays or re-anchors. */
+  setAudioOffsetMs(audioOffsetMs: number): void {
+    this.transport.setAudioOffsetMs(audioOffsetMs);
+    this.publish();
+  }
+
   setMode(mode: TutorMode): void {
     if (mode === this.mode) return;
     this.mode = mode;

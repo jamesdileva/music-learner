@@ -3,11 +3,20 @@ import { ALL_SOUND_OFF_CONTROLLER, SUSTAIN_CONTROLLER, type SynthBackend } from 
 import { SynthController } from "./synthController";
 
 interface RecordedEvent {
-  kind: "noteOn" | "noteOff" | "sustain" | "allNotesOff";
-  channel: number;
+  kind:
+    | "noteOn"
+    | "noteOff"
+    | "sustain"
+    | "allNotesOff"
+    | "channelVolume"
+    | "metronomeVolume"
+    | "click";
+  channel?: number;
   pitch?: number;
   velocity?: number;
   on?: boolean;
+  volume?: number;
+  accented?: boolean;
 }
 
 class FakeSynthBackend implements SynthBackend {
@@ -30,6 +39,18 @@ class FakeSynthBackend implements SynthBackend {
 
   allNotesOff(channel: number): void {
     this.events.push({ kind: "allNotesOff", channel });
+  }
+
+  setChannelVolume(channel: number, volume: number): void {
+    this.events.push({ kind: "channelVolume", channel, volume });
+  }
+
+  setMetronomeVolume(volume: number): void {
+    this.events.push({ kind: "metronomeVolume", volume });
+  }
+
+  playMetronomeClick(accented: boolean): void {
+    this.events.push({ kind: "click", accented });
   }
 
   resume(): Promise<void> {
